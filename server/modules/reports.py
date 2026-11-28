@@ -12,6 +12,7 @@ import base64
 import subprocess
 
 from fastapi import APIRouter, Request, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from server.observability.otel_setup import get_tracer
@@ -88,8 +89,8 @@ async def execute_report(request: Request):
                     rows = result.fetchall()
                     data = [dict(r._mapping) for r in rows]
                 except Exception as e:
-                    data = []
-                    return {"error": f"Query failed: {str(e)}", "query": query}  # VULN: error leak
+                    push_log("ERROR", "Report query failed", **{"error.type": type(e).__name__})
+                    return JSONResponse({"error": "Query failed", "correlation_id": getattr(request.state, "correlation_id", "")}, status_code=500)
 
         business_metrics.record_report_executed()
         push_log("WARNING", f"Custom report executed: {query[:100]}",
