@@ -7,7 +7,7 @@ oracledb==3.4.2
 python-dotenv==1.2.2
 python-multipart==0.0.31
 PyJWT[crypto]==2.15.1
-passlib[bcrypt]==1.7.4
+passlib[bcrypt]==1.9.5
 # Pinned at 4.3.x: passlib 1.7.4 reads bcrypt.__about__.__version__, removed in
 # bcrypt 5.x. Bumping requires either passlib>1.7.4 (not yet released on PyPI)
 # or a shim. Revisit when passlib 1.8 ships.
