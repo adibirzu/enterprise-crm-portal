@@ -42,4 +42,4 @@ redis[hiredis]>=5.0,<6.0
 alembic>=1.13,<2.0
 
 # Security-fixed cryptography version, compatible with the OCI SDK above.
-cryptography==50.0.0
+cryptography==50.0.2
