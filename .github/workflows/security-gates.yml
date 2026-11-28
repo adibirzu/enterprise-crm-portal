@@ -103,7 +103,7 @@ jobs:
           for variant in standard atp; do
             render_crm "$variant" "$image" > "$render_dir/$variant.yaml"
           done
-      - uses: aquasecurity/trivy-action@0.24.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: 'config'
           scan-ref: '.'
