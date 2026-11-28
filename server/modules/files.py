@@ -11,7 +11,7 @@ import os
 import tempfile
 
 from fastapi import APIRouter, Request, UploadFile, File, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 import httpx
 
 from server.observability.otel_setup import get_tracer
@@ -80,7 +80,7 @@ async def download_file(request: Request, path: str = Query(description="File pa
         filepath = os.path.join(UPLOAD_DIR, path)
         if os.path.exists(filepath):
             return FileResponse(filepath)
-        return {"error": "File not found", "path": filepath}  # VULN: path disclosure
+        return JSONResponse({"error": "File not found", "correlation_id": getattr(request.state, "correlation_id", "")}, status_code=404)
 
 
 @router.post("/parse-xml")
@@ -109,7 +109,8 @@ async def parse_xml(request: Request):
             result = etree.tostring(tree, pretty_print=True).decode()
             return {"status": "parsed", "result": result}
         except Exception as e:
-            return {"error": f"XML parsing failed: {str(e)}"}  # VULN: error details
+            push_log("ERROR", "XML parsing failed", **{"error.type": type(e).__name__})
+            return JSONResponse({"error": "XML parsing failed", "correlation_id": getattr(request.state, "correlation_id", "")}, status_code=400)
 
 
 @router.post("/import-url")
@@ -143,4 +144,5 @@ async def import_from_url(request: Request):
                 "headers": dict(resp.headers),  # VULN: leaks response headers
             }
         except Exception as e:
-            return {"error": f"Import failed: {str(e)}"}
+            push_log("ERROR", "Import failed", **{"error.type": type(e).__name__})
+            return JSONResponse({"error": "Import failed", "correlation_id": getattr(request.state, "correlation_id", "")}, status_code=502)

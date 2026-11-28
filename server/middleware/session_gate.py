@@ -27,9 +27,7 @@ _auth_executor = ThreadPoolExecutor(
 # batch, but sustained pressure sheds load fast.
 _auth_inflight = asyncio.Semaphore(cfg.auth_executor_max_workers * 2)
 
-# Hard per-lookup wall-clock cap. Even once a worker picks up the task, we
-# must not let a hung Oracle connection keep an executor slot forever; the
-# DB pool_timeout (5s) is the happy-path cap, and this is the circuit-break.
+# Bound request latency; a stuck worker retains its admission slot until it ends.
 _AUTH_LOOKUP_TIMEOUT_S = 8.0
 
 _PUBLIC_PREFIXES = ("/static/", "/api/auth/")
@@ -83,25 +81,35 @@ class SessionGateMiddleware(BaseHTTPMiddleware):
         except asyncio.TimeoutError:
             return _unavailable("auth_saturated")
 
+        loop = asyncio.get_running_loop()
         try:
-            # `get_current_user` does a blocking sync DB lookup (pool_pre_ping
-            # + SELECT). Offload to our dedicated bounded executor so:
-            #   - the event loop never blocks on Oracle latency
-            #   - auth lookups are isolated from unrelated blocking work
-            #   - `wait_for` enforces a hard upper bound even if the worker
-            #     gets stuck on a hung connection.
-            loop = asyncio.get_running_loop()
-            try:
-                user = await asyncio.wait_for(
-                    loop.run_in_executor(_auth_executor, get_current_user, request),
-                    timeout=_AUTH_LOOKUP_TIMEOUT_S,
-                )
-            except asyncio.TimeoutError:
-                return _unavailable("auth_timeout")
-            except SessionLookupUnavailable:
-                return _unavailable("auth_backend_error")
-        finally:
+            future = _auth_executor.submit(get_current_user, request)
+        except BaseException:
             _auth_inflight.release()
+            raise
+
+        # A timed-out or cancelled request does not stop a running thread.
+        # Release capacity only when its actual work has ended.
+        semaphore = _auth_inflight
+        def release_slot(_future):
+            try:
+                loop.call_soon_threadsafe(semaphore.release)
+            except RuntimeError:
+                pass  # The event loop is already closed.
+
+        future.add_done_callback(release_slot)
+        wrapped = asyncio.wrap_future(future)
+        # Retrieve late exceptions after a request has timed out or disconnected.
+        wrapped.add_done_callback(lambda result: None if result.cancelled() else result.exception())
+        try:
+            user = await asyncio.wait_for(
+                asyncio.shield(wrapped),
+                timeout=_AUTH_LOOKUP_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            return _unavailable("auth_timeout")
+        except SessionLookupUnavailable:
+            return _unavailable("auth_backend_error")
 
         if user:
             request.state.current_user = user

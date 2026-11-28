@@ -279,17 +279,12 @@ async def ready():
                 await db.execute(text(HEALTH_CHECK_SQL))
                 db_ok = True
         except Exception as e:
-            span.set_attribute("health.db_error", str(e))
+            span.set_attribute("health.db_error_type", type(e).__name__)
+            push_log("ERROR", "Readiness database check failed", **{"error.type": type(e).__name__})
 
         result = {
             "ready": db_ok,
             "database": "connected" if db_ok else "disconnected",
-            "database_target": cfg.database_target_label,
-            "atp_ocid": cfg.atp_ocid or None,
-            "atp_connection_name": cfg.atp_connection_name or None,
-            "apm_configured": cfg.apm_configured,
-            "rum_configured": cfg.rum_configured,
-            "logging_configured": cfg.logging_configured,
         }
         if not db_ok:
             return JSONResponse(result, status_code=503)
@@ -424,20 +419,16 @@ async def login_page(request: Request):
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    push_log("ERROR", f"Unhandled exception: {str(exc)}", **{
+    push_log("ERROR", "Unhandled exception", **{
         "error.type": type(exc).__name__,
-        "error.message": str(exc),
         "http.url.path": request.url.path,
         "http.method": request.method,
         "correlation.id": getattr(request.state, "correlation_id", ""),
     })
-    # VULN: Verbose error in non-production (but also in production — intentional)
     return JSONResponse(
         status_code=500,
         content={
-            "error": str(exc),
-            "type": type(exc).__name__,
-            "path": request.url.path,
+            "error": "Internal server error",
             "correlation_id": getattr(request.state, "correlation_id", ""),
         }
     )
