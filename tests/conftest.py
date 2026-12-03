@@ -19,3 +19,11 @@ def crm_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     # Exercise the app without starting its database bootstrap or sync loop.
     return TestClient(app)
+
+
+@pytest.fixture
+def isolated_demo_client(crm_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    from server.middleware import session_gate
+
+    monkeypatch.setattr(session_gate, "cfg", replace(session_gate.cfg, isolated_demo_mode=True))
+    return crm_client

@@ -1,7 +1,11 @@
 # ── Builder stage: install Python dependencies ──────────────────
 FROM python:3.11-slim AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -eu; \
+    for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+        if [ -f "$source" ]; then sed -i 's|http://|https://|g' "$source"; fi; \
+    done; \
+    apt-get update && apt-get install -y --no-install-recommends \
     gcc && \
     rm -rf /var/lib/apt/lists/*
 
@@ -16,7 +20,11 @@ ARG SOURCE_COMMIT
 RUN test "${#SOURCE_COMMIT}" -eq 40 && case "$SOURCE_COMMIT" in *[!0-9a-fA-F]*) exit 1 ;; esac
 ENV SOURCE_COMMIT=${SOURCE_COMMIT}
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -eu; \
+    for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+        if [ -f "$source" ]; then sed -i 's|http://|https://|g' "$source"; fi; \
+    done; \
+    apt-get update && apt-get install -y --no-install-recommends \
     curl && \
     rm -rf /var/lib/apt/lists/*
 
@@ -29,7 +37,7 @@ WORKDIR /app
 COPY server/ ./server/
 COPY .env.example ./.env.example
 
-RUN chown -R appuser:appuser /app
+RUN chmod -R a+rX /app && chown -R appuser:appuser /app
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
 

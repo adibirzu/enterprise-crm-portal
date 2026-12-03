@@ -2,6 +2,10 @@
 
 Status: Proposed. Owner decision required. No runtime change is authorized by this document.
 
+The proposal below concerns anonymous access to synthetic workflows. The
+implemented `ISOLATED_DEMO_MODE` setting gates existing lab routes and retains
+their authentication requirements. See [deployment guidance](../../README.md#isolated-demo-mode).
+
 ## Problem and Tuesday constraint
 
 An unattended demonstration needs predictable access to synthetic CRM data. The current session gate means CRM pages and most APIs require a session, so an assumption that all demo routes are open is incorrect at this revision. Changing access before Tuesday could interrupt the walkthrough or expose data. Preserve the current behavior through the demo unless the owner explicitly authorizes a change.

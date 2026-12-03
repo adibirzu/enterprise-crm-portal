@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, JSONResponse
 
 from server.config import cfg
+from server.middleware import LIVENESS_PATHS, request_path
 
 # Dedicated executor for auth lookups. Using `asyncio.to_thread` directly
 # would share the default executor with every other blocking call in the
@@ -31,11 +32,9 @@ _auth_inflight = asyncio.Semaphore(cfg.auth_executor_max_workers * 2)
 _AUTH_LOOKUP_TIMEOUT_S = 8.0
 
 _PUBLIC_PREFIXES = ("/static/", "/api/auth/")
-_PUBLIC_ROUTES = {
+_PUBLIC_ROUTES = {("GET", path) for path in LIVENESS_PATHS} | {
     ("GET", "/login"),
     ("GET", "/favicon.ico"),
-    ("GET", "/health"),
-    ("GET", "/api/health"),
     ("GET", "/ready"),
     ("GET", "/metrics"),
     ("GET", "/metrics/"),
@@ -43,11 +42,40 @@ _PUBLIC_ROUTES = {
     ("POST", "/api/analytics/track"),
 }
 
+_DEMO_ROUTE_PREFIXES = (
+    "/api/customers",
+    "/api/invoices",
+    "/api/tickets",
+    "/api/reports",
+    "/api/files",
+    "/api/keys",
+    "/api/campaigns",
+    "/api/simulate",
+    "/api/admin/chaos",
+)
+_DEMO_ROUTES = {"/api/analytics/geo", "/admin/chaos", "/settings"}
+
+
+def _is_demo_route(method: str, path: str) -> bool:
+    path = path.rstrip("/")
+    return (
+        path in _DEMO_ROUTES
+        or any(path == prefix or path.startswith(prefix + "/") for prefix in _DEMO_ROUTE_PREFIXES)
+        or (method == "POST" and path == "/api/shipping")
+        or (method == "PATCH" and path.startswith("/api/shipping/") and path.endswith("/status"))
+    )
+
 
 class SessionGateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        path = request.url.path
+        path = request_path(request)
         route = (request.method, path)
+
+        if not cfg.isolated_demo_mode and _is_demo_route(*route):
+            return JSONResponse(
+                {"error": "Demo route disabled", "code": "isolated_demo_disabled"},
+                status_code=404,
+            )
 
         if route in _PUBLIC_ROUTES or path.startswith(_PUBLIC_PREFIXES):
             return await call_next(request)

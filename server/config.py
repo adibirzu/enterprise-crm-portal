@@ -229,6 +229,7 @@ class Config:
     idcs_redirect_uri: str = field(default_factory=lambda: _env("IDCS_REDIRECT_URI") or _auto_redirect_uri())
 
     # Chaos / Issue simulation
+    isolated_demo_mode: bool = field(default_factory=lambda: _env("ISOLATED_DEMO_MODE", "false").lower() == "true")
     simulate_db_latency: bool = field(default_factory=lambda: _env_bool("SIMULATE_DB_LATENCY"))
     simulate_db_disconnect: bool = field(default_factory=lambda: _env_bool("SIMULATE_DB_DISCONNECT"))
     simulate_memory_leak: bool = field(default_factory=lambda: _env_bool("SIMULATE_MEMORY_LEAK"))

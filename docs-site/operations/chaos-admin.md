@@ -5,6 +5,10 @@ This page captures CRM-specific operational guidance.
 
 ## Access
 
+The CRM chaos controls are disabled by default. Enable `ISOLATED_DEMO_MODE=true`
+only on a deployment with isolated networking, storage, and credentials and
+synthetic data. Existing chaos settings and role checks apply in demo mode.
+
 Users must hold the `chaos-operator` IDCS role. Assign via the IDCS
 admin console; no code change required.
 

@@ -24,7 +24,8 @@ X-Internal-Service-Key: <shared-secret>
   on both services before sending cross-service order traffic. An unset key
   disables service-key access. Requests without valid credentials receive `401`.
 - CRM customer, order, invoice, ticket, observability and integration data
-  routes require a browser session. Contract discovery at
+  routes require a browser session. Customer, invoice and ticket demo APIs
+  also require the isolated demo flag. Contract discovery at
   `GET /api/integrations/schema` remains public.
 
 ## Idempotency contract

@@ -164,15 +164,15 @@ app.add_middleware(_WfCtx)
 app.add_middleware(_ReqId)
 _install_enricher()
 
-# Chaos DB fault hooks.
-try:
-    from server.chaos.db_faults import install as _install_chaos_db
-    if _sync_engine is not None:
-        _install_chaos_db(_sync_engine)
-    if engine is not None:
-        _install_chaos_db(engine)
-except Exception as _exc:
-    logger.warning("chaos db hook install failed: %s", _exc)
+if cfg.isolated_demo_mode:
+    try:
+        from server.chaos.db_faults import install as _install_chaos_db
+        if _sync_engine is not None:
+            _install_chaos_db(_sync_engine)
+        if engine is not None:
+            _install_chaos_db(engine)
+    except Exception as _exc:
+        logger.warning("chaos db hook install failed: %s", _exc)
 
 # ── Mount static files and templates ─────────────────────────────
 _server_dir = os.path.dirname(os.path.abspath(__file__))

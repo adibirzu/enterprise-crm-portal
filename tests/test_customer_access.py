@@ -35,13 +35,13 @@ def customer_db(monkeypatch):
         ("GET", "/api/customers/"),
     ],
 )
-def test_customer_endpoints_require_session(crm_client, customer_db, method, path):
-    response = crm_client.request(method, path, json={"name": "Example Customer"})
+def test_customer_endpoints_require_session(isolated_demo_client, customer_db, method, path):
+    response = isolated_demo_client.request(method, path, json={"name": "Example Customer"})
     assert response.status_code == 401
     customer_db.assert_not_awaited()
 
 
-def test_signed_in_customer_list_reaches_handler(crm_client, customer_db, monkeypatch):
+def test_signed_in_customer_list_reaches_handler(isolated_demo_client, customer_db, monkeypatch):
     from server.modules import auth
 
     def lookup(request):
@@ -49,8 +49,8 @@ def test_signed_in_customer_list_reaches_handler(crm_client, customer_db, monkey
             return {"user_id": 1, "username": "example", "role": "user"}
 
     monkeypatch.setattr(auth, "get_current_user", lookup)
-    crm_client.cookies.set("session_id", "example-session")
-    response = crm_client.get("/api/customers")
+    isolated_demo_client.cookies.set("session_id", "example-session")
+    response = isolated_demo_client.get("/api/customers")
 
     assert response.status_code == 200
     assert response.json()["customers"] == [{"id": 1, "name": "Example Customer"}]
@@ -81,7 +81,7 @@ def test_signed_in_customer_list_reaches_handler(crm_client, customer_db, monkey
         ("GET", "/api/observability/360/security"),
     ],
 )
-def test_related_data_endpoints_require_session(crm_client, monkeypatch, method, path):
+def test_related_data_endpoints_require_session(isolated_demo_client, monkeypatch, method, path):
     from server.modules import integrations, invoices, observability_dashboard, orders, tickets
 
     unavailable = Mock(side_effect=RuntimeError("External dependencies are disabled"))
@@ -94,7 +94,7 @@ def test_related_data_endpoints_require_session(crm_client, monkeypatch, method,
     for name in ("_get_json", "_collect_dependency_status"):
         monkeypatch.setattr(integrations, name, unavailable)
     monkeypatch.setattr(integrations, "cfg", SimpleNamespace(control_plane_url=""))
-    client = TestClient(crm_client.app, raise_server_exceptions=False)
+    client = TestClient(isolated_demo_client.app, raise_server_exceptions=False)
     response = client.request(method, path, json={})
 
     assert response.status_code == 401
