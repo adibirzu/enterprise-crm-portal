@@ -858,6 +858,9 @@
 <p>See the shared <a href="../../observability-v2/chaos-playbook/">chaos playbook</a>.
 This page captures CRM-specific operational guidance.</p>
 <h2 id="access">Access</h2>
+<p>The CRM chaos controls are disabled by default. Enable <code>ISOLATED_DEMO_MODE=true</code>
+only on a deployment with isolated networking, storage, and credentials and
+synthetic data. Existing chaos settings and role checks apply in demo mode.</p>
 <p>Users must hold the <code>chaos-operator</code> IDCS role. Assign via the IDCS
 admin console; no code change required.</p>
 <h2 id="ttl-hygiene">TTL hygiene</h2>
