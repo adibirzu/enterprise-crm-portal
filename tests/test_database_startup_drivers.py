@@ -36,7 +36,8 @@ for path in ("/health", "/api/health"):
     response = client.get(path)
     assert response.status_code == 200
     assert response.json()["build"]["source_commit"] == "a" * 40
-assert client.get("/api/customers").status_code == 401
+assert client.get("/api/customers").status_code == 404
+assert client.get("/api/products").status_code == 401
 '''
     env = {"PATH": os.environ.get("PATH", ""), "SOURCE_COMMIT": "a" * 40, "APP_ENV": "development", **settings}
     result = subprocess.run(

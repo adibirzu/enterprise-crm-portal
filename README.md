@@ -199,21 +199,23 @@ k6 run --env BASE_URL=http://localhost:8080 --env LOGIN_PASS='<password>' k6/loa
 
 ## Chaos Engineering
 
-```bash
-# Toggle DB latency, error rate, slow queries
-curl -X POST http://localhost:8080/api/simulate/configure \
-  -H 'Content-Type: application/json' \
-  -d '{"db_latency": true, "error_rate": 0.3}'
+The Simulation Lab requires an authenticated session and isolated demo mode.
 
-# Reset
-curl -X POST http://localhost:8080/api/simulate/reset
-```
+## Isolated Demo Mode
 
-## Security Testing Add-On
+`ISOLATED_DEMO_MODE` defaults to `false` in every environment. Disabled demo
+requests return HTTP `404` with code `isolated_demo_disabled`. Both `/health`
+and `/api/health` remain public liveness probes. Enabled demo routes still
+require their existing session and role checks.
 
-> **Optional module** — the CRM includes intentional OWASP Top 10 vulnerabilities for security training and detection testing. These are disabled by default in production and can be enabled for security workshops.
-
-When enabled, security probes generate `ATTACK:{TYPE}` spans with MITRE ATT&CK classification, visible in OCI APM Trace Explorer. See [Security Testing Guide](docs/security-testing.md) for details.
+Set `ISOLATED_DEMO_MODE=true` only in an isolated lab with synthetic data,
+dedicated storage and credentials, and network controls that prevent access
+to shared or production systems. Compose reads the setting from `.env` or
+the shell. For Kubernetes, override the container environment value in a
+lab-specific overlay. The standalone script reads the exported setting and
+writes it to the application ConfigMap. Recreate the workload after changing
+the flag so application processes reload it. Set it back to `false` to disable
+the demo routes.
 
 ## Kubernetes Deployment
 
@@ -307,7 +309,7 @@ non-amd64 host, and use a builder that supports that platform.
 | [Platform Docs](https://adibirzu.github.io/octo-drone-shop/) | Full platform documentation (both repos) |
 | [OCI Observability Add-Ons](https://adibirzu.github.io/octo-drone-shop/observability/) | How to enable each OCI service |
 | [Database Integration](https://adibirzu.github.io/octo-drone-shop/architecture/database-integration/) | Shared ATP architecture |
-| [Security Testing Guide](docs/security-testing.md) | Optional OWASP vulnerability testing |
+| [Isolated Demo Mode](#isolated-demo-mode) | Lab-only demo and simulation controls |
 
 ## Project Structure
 

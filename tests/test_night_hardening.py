@@ -41,7 +41,7 @@ def test_global_error_redacted(crm_client):
     ("/api/files/import-url", None),
     ("/api/reports/execute", None),
 ])
-def test_handler_errors_are_redacted(crm_client, monkeypatch, path, payload):
+def test_handler_errors_are_redacted(isolated_demo_client, monkeypatch, path, payload):
     from server.modules import auth, files, reports
 
     monkeypatch.setattr(auth, "get_current_user", lambda request: {"id": 1})
@@ -52,7 +52,7 @@ def test_handler_errors_are_redacted(crm_client, monkeypatch, path, payload):
         yield SimpleNamespace(execute=AsyncMock(side_effect=RuntimeError("private diagnostic")))
 
     monkeypatch.setattr(reports, "get_db", broken_db)
-    client = TestClient(crm_client.app, raise_server_exceptions=False)
+    client = TestClient(isolated_demo_client.app, raise_server_exceptions=False)
     response = client.post(path, content=payload) if payload else client.post(path, json={"query": "SELECT 1", "url": "example"})
     assert response.status_code >= 400
     assert "private diagnostic" not in response.text
@@ -60,10 +60,10 @@ def test_handler_errors_are_redacted(crm_client, monkeypatch, path, payload):
     assert response.json()["correlation_id"]
 
 
-def test_missing_download_does_not_expose_local_path(crm_client, monkeypatch):
+def test_missing_download_does_not_expose_local_path(isolated_demo_client, monkeypatch):
     from server.modules import auth
     monkeypatch.setattr(auth, "get_current_user", lambda request: {"id": 1})
-    response = crm_client.get("/api/files/download", params={"path": "missing-file"})
+    response = isolated_demo_client.get("/api/files/download", params={"path": "missing-file"})
     assert response.status_code == 404
     assert response.json()["error"] == "File not found"
     assert "path" not in response.json()

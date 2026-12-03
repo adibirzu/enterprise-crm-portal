@@ -13,6 +13,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from server.middleware import LIVENESS_PATHS, request_path
 from server.observability.otel_setup import get_tracer
 from server.observability.logging_sdk import push_log
 
@@ -67,6 +68,9 @@ class GeoLatencyMiddleware(BaseHTTPMiddleware):
     """Add artificial latency based on client geographic region."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        if request_path(request) in LIVENESS_PATHS:
+            return await call_next(request)
+
         region = _detect_region(request)
 
         if region and region in REGION_LATENCY_MS:

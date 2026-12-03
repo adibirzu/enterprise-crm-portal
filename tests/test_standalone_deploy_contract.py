@@ -101,8 +101,17 @@ def test_prebuilt_image_deploys_the_supplied_digest(deploy):
 
     assert result.returncode == 0, result.stderr
     assert all(call[0] == "kubectl" for call in calls)
+    assert objects["ConfigMap"]["data"]["ISOLATED_DEMO_MODE"] == "false"
     (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
     assert container["image"] == IMAGE
+
+
+@pytest.mark.parametrize(("value", "expected"), [("TrUe", "true"), ("yes", "false"), (" true ", "false")])
+def test_standalone_normalizes_isolated_demo_mode(deploy, value, expected):
+    result, _, objects = deploy(SKIP_BUILD="true", IMAGE_REF=IMAGE, ISOLATED_DEMO_MODE=value)
+
+    assert result.returncode == 0, result.stderr
+    assert objects["ConfigMap"]["data"]["ISOLATED_DEMO_MODE"] == expected
 
 
 @pytest.mark.parametrize(

@@ -36,6 +36,7 @@ def test_valid_digest_renders_a_hardened_workload(variant):
     (container,) = pod["containers"]
     assert container["name"] == "app"
     assert container["image"] == IMAGE
+    assert {"name": "ISOLATED_DEMO_MODE", "value": "false"} in container["env"]
 
     user = [
         line.removeprefix("USER ").strip()

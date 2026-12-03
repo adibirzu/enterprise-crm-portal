@@ -9,6 +9,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from server.config import cfg
+from server.middleware import LIVENESS_PATHS, request_path
 from server.observability.otel_setup import get_tracer
 from server.observability.logging_sdk import push_log
 
@@ -20,6 +21,10 @@ class ChaosMiddleware(BaseHTTPMiddleware):
     """Inject failures based on SIMULATE_* environment flags."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        path = request_path(request)
+        if not cfg.isolated_demo_mode or path in LIVENESS_PATHS:
+            return await call_next(request)
+
         tracer = get_tracer()
 
         # CPU spike simulation
@@ -48,7 +53,7 @@ class ChaosMiddleware(BaseHTTPMiddleware):
                 })
 
         # Slow query simulation (adds latency before DB-heavy routes)
-        if cfg.simulate_slow_queries and request.url.path.startswith("/api/"):
+        if cfg.simulate_slow_queries and path.startswith("/api/"):
             with tracer.start_as_current_span("chaos.slow_query") as span:
                 # Non-security simulation randomness; no credentials or access decisions derive from it.
                 delay = random.uniform(1.0, 5.0)  # noqa: S311
@@ -61,7 +66,7 @@ class ChaosMiddleware(BaseHTTPMiddleware):
         from server.modules.simulation import get_sim_state
         sim = get_sim_state()
         error_rate = sim.get("error_rate", 0.0)
-        if error_rate > 0 and not request.url.path.startswith("/api/simulate"):
+        if error_rate > 0 and not path.startswith("/api/simulate"):
             # Non-security simulation randomness; no credentials or access decisions derive from it.
             if random.random() < error_rate:  # noqa: S311
                 with tracer.start_as_current_span("chaos.error_rate") as span:

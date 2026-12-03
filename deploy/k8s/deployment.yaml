@@ -44,6 +44,8 @@ spec:
             # SOURCE_COMMIT is carried by the immutable image environment.
             - name: APP_RUNTIME
               value: "oke"
+            - name: ISOLATED_DEMO_MODE
+              value: "false"
             - name: BRAND_NAME
               value: "OCTO CRM APM"
             - name: APP_VERSION

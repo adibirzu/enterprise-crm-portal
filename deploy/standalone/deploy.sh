@@ -28,6 +28,7 @@
 #   OCI_APM_ENDPOINT, OCI_APM_PRIVATE_DATAKEY — enables OTel/APM
 #   OCTO_DRONE_SHOP_URL — enables order sync integration
 #   INTERNAL_SERVICE_KEY — enables simulation proxy (must match the shop)
+#   ISOLATED_DEMO_MODE  — set to true only in an isolated synthetic lab
 #   NAMESPACE           — k8s namespace (default: enterprise-crm)
 #   IMAGE_TAG           — push tag (default: timestamp)
 #   IMAGE_PLATFORM      — Linux target platform (required on non-amd64 hosts)
@@ -152,6 +153,10 @@ NAMESPACE="${NAMESPACE:-enterprise-crm}"
 ORACLE_USER="${ORACLE_USER:-ADMIN}"
 CRM_URL="https://crm.${DNS_DOMAIN}"
 APP_SECRET_KEY="${APP_SECRET_KEY:-$(_generate_secret)}"
+isolated_demo_mode=false
+if [[ "${ISOLATED_DEMO_MODE:-false}" == [Tt][Rr][Uu][Ee] ]]; then
+    isolated_demo_mode=true
+fi
 
 if [[ -n "${OCTO_DRONE_SHOP_URL:-}" && -z "${INTERNAL_SERVICE_KEY:-}" ]]; then
     echo "ERROR: INTERNAL_SERVICE_KEY (or INTERNAL_SERVICE_KEY_FILE) is required when OCTO_DRONE_SHOP_URL is set." >&2
@@ -231,6 +236,7 @@ data:
   APP_PORT: "8080"
   APP_ENV: "production"
   APP_RUNTIME: "oke"
+  ISOLATED_DEMO_MODE: "${isolated_demo_mode}"
   SERVICE_NAMESPACE: "crm"
   DNS_DOMAIN: "${DNS_DOMAIN}"
   CRM_BASE_URL: "${CRM_URL}"
