@@ -315,6 +315,7 @@ def _render_page(request: Request, page: str, title: str, **context):
             "db_management_console_url": cfg.db_management_console_url,
             "log_analytics_console_url": cfg.log_analytics_console_url,
             "atp_connection_name": cfg.atp_connection_name,
+            "isolated_demo_mode": cfg.isolated_demo_mode,
             **context,
         }
     )

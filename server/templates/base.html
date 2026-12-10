@@ -65,7 +65,9 @@
             <li><a href="/reports" data-journey="nav_reports" class="{% if nav_key == 'reports' %}active{% endif %}">Reports</a></li>
             <li><a href="/files" data-journey="nav_files" class="{% if nav_key == 'files' %}active{% endif %}">Files</a></li>
             <li><a href="/admin" data-journey="nav_admin" class="{% if nav_key == 'admin' %}active{% endif %}">Admin</a></li>
+            {% if isolated_demo_mode %}
             <li><a href="/settings" data-journey="nav_simulation" class="{% if nav_key == 'settings' %}active{% endif %}">Simulation</a></li>
+            {% endif %}
         </ul>
         <div class="sidebar-footer">
             <div class="sidebar-links">

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-container" data-module="{{ module }}">
+    <p id="load-error" role="alert" class="card error-message" hidden></p>
     <div id="stats-section"></div>
     <div class="toolbar">
         <input type="text" id="search-input" placeholder="Search {{ title }}..." class="search-input">
@@ -146,7 +147,6 @@ const MODULE_CONFIG = {
 };
 
 const config = MODULE_CONFIG[MODULE] || {};
-let _allData = [];
 
 /* ── Stats Cards ────────────────────────────────────── */
 
@@ -441,7 +441,7 @@ function formatCell(col, value, item) {
 
 /* ── Data Loading ───────────────────────────────────── */
 
-function loadData() {
+async function loadData() {
     const search = document.getElementById('search-input').value;
     const filter = document.getElementById('filter-select').value;
     let url = config.endpoint || '/api/' + MODULE;
@@ -450,29 +450,40 @@ function loadData() {
     if (filter && config.filterKey) params.push(`${config.filterKey}=${encodeURIComponent(filter)}`);
     if (params.length) url += '?' + params.join('&');
 
-    _fetch(url)
-        .then(r => r.json())
-        .then(data => {
-            const items = data[config.dataKey] || data || [];
-            _allData = items;
-            const cols = config.columns || Object.keys(items[0] || {});
+    const banner = document.getElementById('load-error');
+    const tableBody = document.getElementById('table-body');
+    try {
+        const response = await _fetch(url);
+        const data = await response.json().catch(() => null);
+        const items = data?.[config.dataKey] ?? data;
+        if (!response.ok || !Array.isArray(items)) {
+            const message = [data?.detail, data?.error]
+                .find(value => typeof value === 'string' && value.trim());
+            const fallback = response.ok ? 'Unexpected response format' : `HTTP ${response.status}`;
+            throw new Error(message || fallback);
+        }
+        const cols = config.columns || Object.keys(items[0] || {});
 
-            renderStats(items);
+        renderStats(items);
 
-            const prettyCol = c => c.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-            document.getElementById('table-head').innerHTML =
-                '<tr>' + cols.map(c => `<th>${prettyCol(c)}</th>`).join('') + '</tr>';
+        const prettyCol = c => c.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+        document.getElementById('table-head').innerHTML =
+            '<tr>' + cols.map(c => `<th>${prettyCol(c)}</th>`).join('') + '</tr>';
 
-            document.getElementById('table-body').innerHTML = Array.isArray(items) && items.length ?
-                items.map(item =>
-                    `<tr ${config.allowDetail === false ? '' : `onclick="showDetail(${item.id || 0})" style="cursor:pointer"`}>` +
-                    cols.map(c => `<td>${formatCell(c, item[c], item)}</td>`).join('') + '</tr>'
-                ).join('') :
-                `<tr><td colspan="${cols.length}" style="text-align:center;padding:32px;color:var(--text-muted)">No ${MODULE} found</td></tr>`;
-        })
-        .catch(e => {
-            document.getElementById('table-body').innerHTML = `<tr><td style="color:var(--danger)">Error: ${e.message}</td></tr>`;
-        });
+        tableBody.innerHTML = items.length ?
+            items.map(item =>
+                `<tr ${config.allowDetail === false ? '' : `onclick="showDetail(${item.id || 0})" style="cursor:pointer"`}>` +
+                cols.map(c => `<td>${formatCell(c, item[c], item)}</td>`).join('') + '</tr>'
+            ).join('') :
+            `<tr><td colspan="${cols.length}" style="text-align:center;padding:32px;color:var(--text-muted)">No ${MODULE} found</td></tr>`;
+        banner.hidden = true;
+        banner.textContent = '';
+    } catch (error) {
+        document.getElementById('stats-section').innerHTML = '';
+        tableBody.innerHTML = '';
+        banner.textContent = `Unable to load data. ${error.message}`;
+        banner.hidden = false;
+    }
 }
 
 function showDetail(id) {
