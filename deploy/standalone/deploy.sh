@@ -31,7 +31,9 @@
 #   ISOLATED_DEMO_MODE  — set to true only in an isolated synthetic lab
 #   NAMESPACE           — k8s namespace (default: enterprise-crm)
 #   IMAGE_TAG           — push tag (default: timestamp)
-#   IMAGE_PLATFORM      — Linux target platform (required on non-amd64 hosts)
+#   IMAGE_PLATFORM      — Linux target platform (remote builder supports linux/amd64)
+#   OCI_PROFILE         — working tenancy profile for the remote builder
+#   OCI_DEMO_ROOT       — OCI-DEMO checkout containing scripts/tenant_builder.py
 #   SKIP_BUILD          — set to true to deploy an existing image
 #   IMAGE_REF           — existing registry/repository@sha256:<digest> when skipping build
 # ─────────────────────────────────────────────────────────────────────────────
@@ -133,8 +135,19 @@ else
         echo "ERROR: IMAGE_TAG must be a valid push tag other than latest." >&2
         exit 1
     fi
+    host_arch="$(uname -m)"
+    remote_build=false
+    if [[ -n "${OCI_PROFILE:-}" || "$host_arch" == "arm64" || "$host_arch" == "aarch64" ]]; then
+        _require OCI_PROFILE
+        remote_build=true
+        IMAGE_PLATFORM="${IMAGE_PLATFORM:-linux/amd64}"
+        if [[ "$IMAGE_PLATFORM" != "linux/amd64" ]]; then
+            echo "ERROR: The tenant builder supports only linux/amd64." >&2
+            exit 1
+        fi
+    fi
     if [[ -z "${IMAGE_PLATFORM:-}" ]]; then
-        case "$(uname -m)" in
+        case "$host_arch" in
             amd64|x86_64) IMAGE_PLATFORM=linux/amd64 ;;
             *)
                 echo "ERROR: IMAGE_PLATFORM is required to build on a non-amd64 host." >&2
@@ -183,14 +196,38 @@ echo ""
 # Resolve the pushed manifest digest before changing any Kubernetes resources.
 if [[ "${SKIP_BUILD:-}" != "true" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-    PROJECT_ROOT="${SCRIPT_DIR}/../.."
+    PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
     SOURCE_COMMIT="${SOURCE_COMMIT:-$(git -C "$PROJECT_ROOT" rev-parse --verify HEAD 2>/dev/null || true)}"
     if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
         echo "ERROR: SOURCE_COMMIT must resolve to a 40-hex commit." >&2
         exit 1
     fi
-    if ! image_digest="$(_build_image_digest)" || [[ ! "$image_digest" =~ ^${digest_pattern}$ ]]; then
-        echo "ERROR: Buildx did not return a valid pushed image digest." >&2
+    if [[ "$remote_build" == true ]]; then
+        builder="${OCI_DEMO_ROOT:-${PROJECT_ROOT}/../OCI-DEMO}/scripts/tenant_builder.py"
+        if [[ ! -f "$builder" ]]; then
+            echo "ERROR: Tenant builder not found: $builder" >&2
+            exit 1
+        fi
+        python3 "$builder" ensure --profile "$OCI_PROFILE" --configure-ocir >&2
+        if ! builder_result="$(python3 "$builder" build-push --profile "$OCI_PROFILE" \
+            --repo-dir "$PROJECT_ROOT" --dockerfile Dockerfile --context . \
+            --ocir-image "$IMAGE" --tag "$IMAGE_TAG" --ref "$SOURCE_COMMIT" \
+            --build-arg "SOURCE_COMMIT=$SOURCE_COMMIT")"; then
+            echo "ERROR: Tenant builder failed to build and push the image." >&2
+            exit 1
+        fi
+        image_digest="$(printf '%s' "$builder_result" | python3 -c 'import json, sys; value = json.load(sys.stdin).get("digest"); print(value if isinstance(value, str) else "")')" || {
+            echo "ERROR: Tenant builder returned invalid digest metadata." >&2
+            exit 1
+        }
+    else
+        image_digest="$(_build_image_digest)" || {
+            echo "ERROR: Buildx failed to build and push the image." >&2
+            exit 1
+        }
+    fi
+    if [[ ! "$image_digest" =~ ^${digest_pattern}$ ]]; then
+        echo "ERROR: Build did not return a valid pushed image digest." >&2
         exit 1
     fi
     IMAGE_REF="${IMAGE}@${image_digest}"
