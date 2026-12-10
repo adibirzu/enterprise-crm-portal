@@ -53,6 +53,16 @@ def deploy(tmp_path):
     for executable in ("docker", "kubectl", "oci", "uname"):
         (tmp_path / executable).symlink_to(command)
     (tmp_path / "python3").symlink_to(sys.executable)
+    builder = tmp_path / "oci-demo" / "scripts" / "tenant_builder.py"
+    builder.parent.mkdir(parents=True)
+    builder.write_text("""import json, os, sys
+with open(os.environ['TEST_COMMANDS'], 'a') as log:
+    print(json.dumps(['tenant_builder', *sys.argv[1:]]), file=log)
+if sys.argv[1] == 'build-push':
+    print(json.dumps({'digest': os.environ['TEST_DIGEST']}))
+else:
+    print('{}')
+""")
     wallet = tmp_path / "wallet"
     wallet.mkdir()
     commands = tmp_path / "commands.jsonl"
@@ -70,6 +80,7 @@ def deploy(tmp_path):
             "OCIR_REGION": "example-region",
             "OCIR_TENANCY": "example-team",
             "NAMESPACE": "example-crm",
+            "OCI_DEMO_ROOT": str(builder.parent.parent),
             "TEST_ARCH": "x86_64",
             "TEST_DIGEST": DIGEST,
             "TEST_COMMANDS": str(commands),
@@ -130,7 +141,7 @@ def test_skip_build_rejects_references_without_a_valid_digest(deploy, image):
 
 @pytest.mark.parametrize(
     ("arch", "platform", "expected_platform"),
-    [("x86_64", "", "linux/amd64"), ("amd64", "", "linux/amd64"), ("arm64", "linux/arm64", "linux/arm64")],
+    [("x86_64", "", "linux/amd64"), ("amd64", "", "linux/amd64")],
 )
 def test_build_deploys_the_pushed_digest(deploy, arch, platform, expected_platform):
     result, calls, objects = deploy(TEST_ARCH=arch, IMAGE_PLATFORM=platform, IMAGE_TAG="example-release")
@@ -149,11 +160,45 @@ def test_build_deploys_the_pushed_digest(deploy, arch, platform, expected_platfo
     )
 
 
-def test_build_on_non_amd64_requires_explicit_platform(deploy):
-    result, calls, objects = deploy(TEST_ARCH="arm64")
-
+@pytest.mark.parametrize("arch", ["arm64", "aarch64"])
+def test_arm_build_requires_profile_and_never_uses_local_docker(deploy, arch):
+    result, calls, objects = deploy(TEST_ARCH=arch, IMAGE_PLATFORM="linux/amd64")
     assert result.returncode != 0
-    assert "IMAGE_PLATFORM" in result.stderr
+    assert "OCI_PROFILE" in result.stderr
+    assert calls == []
+    assert objects == {}
+
+
+@pytest.mark.parametrize("arch", ["arm64", "aarch64", "x86_64"])
+def test_profile_build_delegates_and_deploys_immutable_digest(deploy, arch):
+    commit = "a" * 40
+    result, calls, objects = deploy(TEST_ARCH=arch, OCI_PROFILE="working", SOURCE_COMMIT=commit,
+                                    IMAGE_TAG="example-release")
+    assert result.returncode == 0, result.stderr
+    builder_calls = [call for call in calls if call[0] == "tenant_builder"]
+    assert builder_calls == [
+        ["tenant_builder", "ensure", "--profile", "working", "--configure-ocir"],
+        ["tenant_builder", "build-push", "--profile", "working", "--repo-dir", str(ROOT),
+         "--dockerfile", "Dockerfile", "--context", ".", "--ocir-image",
+         "example-region.ocir.io/example-team/enterprise-crm-portal", "--tag", "example-release",
+         "--ref", commit, "--build-arg", f"SOURCE_COMMIT={commit}"],
+    ]
+    assert not any(call[0] == "docker" for call in calls)
+    (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    assert container["image"] == f"example-region.ocir.io/example-team/enterprise-crm-portal@{DIGEST}"
+
+
+def test_remote_invalid_digest_stops_before_cluster_changes(deploy):
+    result, calls, objects = deploy(OCI_PROFILE="working", TEST_DIGEST="sha256:abcd")
+    assert result.returncode != 0
+    assert "digest" in result.stderr
+    assert calls and all(call[0] == "tenant_builder" for call in calls)
+    assert objects == {}
+
+
+def test_remote_rejects_non_amd64_platform(deploy):
+    result, calls, objects = deploy(OCI_PROFILE="working", IMAGE_PLATFORM="linux/arm64")
+    assert result.returncode != 0
     assert calls == []
     assert objects == {}
 
