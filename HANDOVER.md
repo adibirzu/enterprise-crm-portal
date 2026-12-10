@@ -1,5 +1,11 @@
 # Handover
 
+## 2026-12-10: OCD-840 CRM module list error handling
+
+- Module lists validate HTTP status and the list shape before rendering stats or rows. Failed requests clear the previous results and show the API message as text. Refresh recovers when the API returns a valid list.
+- The sidebar shows Simulation only when isolated demo mode is enabled. The existing `/settings` and demo API gates still return 404 when disabled. This change adds no runtime variables or cross-service contract changes.
+- Local regression tests reproduced the error before the fix and passed afterward against rendered templates with simulated API responses. Live deployment and acceptance were outside this change.
+
 ## 2026-12-10: OCD-840 CRM Kubernetes hardening and C1 verification
 
 - Rebased the Kubernetes hardening work on `origin/main` at `75c156a` (PR #32). Main already pins the image and pod to UID and GID 10001, disables service-account token mounting, restricts capabilities, and provides a 256 MiB `/tmp` volume. The manifests explicitly set `TMPDIR=/tmp` so imported environment values cannot redirect Python scratch files. The image sets `PYTHONDONTWRITEBYTECODE=1`.
