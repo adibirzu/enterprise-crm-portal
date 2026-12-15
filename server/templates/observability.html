@@ -5,9 +5,9 @@
 {% if log_analytics_console_url %}<a class="btn btn-primary" href="{{ log_analytics_console_url }}" target="_blank" rel="noreferrer">Log Analytics</a>{% endif %}
 {% endblock %}
 {% block content %}
+<p id="monitoring-error" role="alert" class="state-message error-message" hidden></p>
 <section class="hero-panel compact">
     <div>
-        <p class="hero-kicker">360-degree observability</p>
         <h2>Unified monitoring: APM, Logs, WAF, DB Performance, OPSI, and Integrations</h2>
         <p class="hero-copy">Correlate traces, logs, security events, and database SQL performance across CRM, Drone Shop, and OCI services using trace_id as the universal join key.</p>
     </div>
@@ -241,17 +241,20 @@
 let _dashboardData = null;
 
 async function refresh360() {
+    const banner = document.getElementById('monitoring-error');
     try {
         const resp = await _fetch('/api/observability/360');
-        _dashboardData = await resp.json();
+        _dashboardData = await readCrmJson(resp);
         renderPillars(_dashboardData.pillars);
         renderAppHealth(_dashboardData.app_health);
         renderDbHealth(_dashboardData.db_health);
         renderSyncHealth(_dashboardData.order_sync);
         renderSecurity(_dashboardData.security);
         document.getElementById('trace-context').textContent = JSON.stringify(_dashboardData.correlation || {}, null, 2);
+        banner.hidden = true;
     } catch (err) {
-        console.error('360 dashboard error:', err);
+        banner.textContent = `Unable to refresh monitoring. ${err.message}`;
+        banner.hidden = false;
     }
 }
 
@@ -284,7 +287,11 @@ function renderPillars(pillars) {
 function renderAppHealth(data) {
     if (!data) return;
     const grid = document.getElementById('app-health-grid');
-    const entities = data.entities || {};
+    if (!data.entities) {
+        grid.textContent = 'Application counts are unavailable.';
+        return;
+    }
+    const entities = data.entities;
     const activity = data.activity || {};
     const items = [
         { label: 'Customers', value: entities.customers },

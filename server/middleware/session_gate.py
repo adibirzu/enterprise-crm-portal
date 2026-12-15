@@ -58,6 +58,8 @@ _DEMO_ROUTES = {"/api/analytics/geo", "/admin/chaos", "/settings"}
 
 def _is_demo_route(method: str, path: str) -> bool:
     path = path.rstrip("/")
+    if path == "/api/files" and method in {"GET", "POST"}:
+        return False
     return (
         path in _DEMO_ROUTES
         or any(path == prefix or path.startswith(prefix + "/") for prefix in _DEMO_ROUTE_PREFIXES)
@@ -70,6 +72,7 @@ class SessionGateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request_path(request)
         route = (request.method, path)
+        request.state.isolated_demo_mode = cfg.isolated_demo_mode
 
         if not cfg.isolated_demo_mode and _is_demo_route(*route):
             return JSONResponse(

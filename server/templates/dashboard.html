@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block header_actions %}
+<button class="btn btn-secondary" onclick="loadDashboard()">Refresh</button>
 <a class="btn btn-secondary" href="/integrations">Open topology</a>
 {% if apm_console_url %}<a class="btn btn-primary" href="{{ apm_console_url }}" target="_blank" rel="noreferrer">Open APM</a>{% endif %}
 {% endblock %}
 {% block content %}
+<p id="dashboard-error" role="alert" class="state-message error-message" hidden></p>
 <section class="hero-panel">
     <div>
-        <p class="hero-kicker">OCTO unified observability</p>
         <h2>CRM, Drone Shop, ATP, and platform backends on one correlated path.</h2>
         <p class="hero-copy">This view combines business metrics, dependency health, and drilldown targets so you can pivot from an application trace to logs, database tooling, and service status without losing context.</p>
     </div>
@@ -52,24 +53,24 @@
 </div>
 
 <div class="dashboard-row">
-    <div class="card" id="card-top-customers">
+    <div class="card table-card" id="card-top-customers">
         <h3>Top Customers by Revenue</h3>
         <table class="data-table" id="top-customers-table">
             <thead><tr><th>Name</th><th>Revenue</th><th>Orders</th></tr></thead>
-            <tbody id="top-customers-body"></tbody>
+            <tbody id="top-customers-body"><tr><td class="table-state" colspan="3">Loading customers…</td></tr></tbody>
         </table>
     </div>
-    <div class="card" id="card-recent-orders">
+    <div class="card table-card" id="card-recent-orders">
         <h3>Recent Orders</h3>
         <table class="data-table" id="recent-orders-table">
             <thead><tr><th>ID</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
-            <tbody id="recent-orders-body"></tbody>
+            <tbody id="recent-orders-body"><tr><td class="table-state" colspan="4">Loading orders…</td></tr></tbody>
         </table>
     </div>
 </div>
 
 <div class="dashboard-row dashboard-row-wide">
-    <div class="card" id="card-simulation">
+    {% if isolated_demo_mode %}<div class="card" id="card-simulation">
         <h3>Issue Simulation Controls</h3>
         <div class="simulation-controls">
             <button onclick="triggerSimulation('db-latency')" class="btn btn-warning">DB Latency</button>
@@ -80,7 +81,7 @@
             <button onclick="resetSimulation()" class="btn btn-secondary">Reset All</button>
         </div>
         <div id="simulation-output" class="code-output"></div>
-    </div>
+    </div>{% endif %}
     <div class="card">
         <h3>Correlation Snapshot</h3>
         <pre id="correlation-output" class="code-output">Loading correlation context...</pre>
@@ -91,16 +92,17 @@
 {% block scripts %}
 <script nonce="{{ request.state.csp_nonce if request and request.state and request.state.csp_nonce else '' }}">
 async function loadDashboard() {
+    const banner = document.getElementById('dashboard-error');
     try {
         const [summaryResp, readyResp, statusResp] = await Promise.all([
-            fetch('/api/dashboard/summary'),
-            fetch('/ready'),
-            fetch('/api/integrations/status'),
+            _fetch('/api/dashboard/summary'),
+            _fetch('/ready'),
+            _fetch('/api/integrations/status'),
         ]);
 
-        const summary = await summaryResp.json();
+        const summary = await readCrmJson(summaryResp);
         const ready = await readyResp.json();
-        const status = await statusResp.json();
+        const status = await readCrmJson(statusResp);
 
         document.getElementById('metric-customers').textContent = summary.customers.total;
         document.getElementById('metric-orders').textContent = summary.orders.total;
@@ -109,12 +111,12 @@ async function loadDashboard() {
         document.getElementById('metric-backlog').textContent = summary.security?.backlog_orders || 0;
 
         document.getElementById('top-customers-body').innerHTML = summary.top_customers.map(c =>
-            `<tr><td>${c.customer || c.name}</td><td>$${Number(c.revenue).toLocaleString()}</td><td>${c.order_count}</td></tr>`
-        ).join('');
+            `<tr><td>${crmText(c.customer || c.name)}</td><td>$${Number(c.revenue).toLocaleString()}</td><td>${Number(c.order_count)}</td></tr>`
+        ).join('') || '<tr><td class="table-state" colspan="3">No customers yet.</td></tr>';
 
         document.getElementById('recent-orders-body').innerHTML = summary.recent_orders.map(o =>
-            `<tr><td>#${o.id}</td><td>${o.customer_name || '-'}</td><td>$${Number(o.total).toLocaleString()}</td><td><span class="badge badge-${o.status}">${o.status}</span></td></tr>`
-        ).join('');
+            `<tr><td>#${Number(o.id)}</td><td>${crmText(o.customer_name || '—')}</td><td>$${Number(o.total).toLocaleString()}</td><td><span class="badge badge-${crmText(o.status)}">${crmText(o.status)}</span></td></tr>`
+        ).join('') || '<tr><td class="table-state" colspan="4">No orders yet.</td></tr>';
 
         renderStatusGrid(ready, status);
         renderDrilldowns(status.drilldowns || []);
@@ -122,8 +124,19 @@ async function loadDashboard() {
             correlation: status.correlation || {},
             orders: summary.security || {},
         }, null, 2);
+        banner.hidden = true;
     } catch (error) {
-        console.error('Dashboard load failed:', error);
+        banner.textContent = `Unable to refresh the dashboard. ${error.message}`;
+        banner.hidden = false;
+        for (const id of ['metric-customers', 'metric-orders', 'metric-revenue', 'metric-tickets', 'metric-backlog']) {
+            document.getElementById(id).textContent = '—';
+        }
+        for (const [id, columns] of [['top-customers-body', 3], ['recent-orders-body', 4]]) {
+            document.getElementById(id).innerHTML = `<tr><td class="table-state" colspan="${columns}">Data unavailable.</td></tr>`;
+        }
+        document.getElementById('correlation-output').textContent = 'Correlation context unavailable.';
+        document.getElementById('status-grid').textContent = 'Platform health unavailable.';
+        document.getElementById('drilldown-grid').textContent = 'Drilldown targets unavailable.';
     }
 }
 
@@ -170,12 +183,12 @@ function renderDrilldowns(drilldowns) {
             <span>${target.name}</span>
             <strong>${target.configured ? 'Open' : 'Not configured'}</strong>
         </a>
-    `).join('');
+    `).join('') || '<p class="state-message">No drilldown targets are configured.</p>';
 }
 
 function normalizeStatus(status) {
     const value = String(status || '').toLowerCase();
-    if (value.includes('healthy') || value === 'connected' || value === 'configured') return 'healthy';
+    if (value === 'healthy' || value === 'connected' || value === 'configured') return 'healthy';
     if (value.includes('degraded')) return 'degraded';
     return 'unhealthy';
 }

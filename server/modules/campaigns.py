@@ -10,8 +10,9 @@ Vulnerabilities:
 """
 
 import asyncio
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, HTTPException, Request, Query
 from sqlalchemy import text
 
 from server.observability.otel_setup import get_tracer
@@ -69,6 +70,16 @@ async def list_campaigns(
         return {"campaigns": campaigns, "total": len(campaigns), "limit": limit, "offset": offset}
 
 
+@router.get("/leads")
+async def list_leads(
+    status: str = Query(default="", description="Filter by lead status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """List leads across campaigns for the lead management page."""
+    return await _list_leads(None, status, limit, offset)
+
+
 @router.get("/{campaign_id}")
 async def get_campaign(campaign_id: int, request: Request):
     """Get campaign detail with lead stats — VULN: IDOR (no ownership check)."""
@@ -124,6 +135,17 @@ async def create_campaign(request: Request):
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
     body = await request.json()
+    dates = {}
+    for field in ("start_date", "end_date"):
+        value = body.get(field)
+        if value in (None, ""):
+            dates[field] = None
+            continue
+        try:
+            date = datetime.fromisoformat(value)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, f"{field.replace('_', ' ').capitalize()} must be an ISO date.") from exc
+        dates[field] = date.astimezone(timezone.utc).replace(tzinfo=None) if date.tzinfo else date
 
     with tracer.start_as_current_span("campaigns.create") as span:
         # VULN: mass assignment — client can set 'spent' field directly
@@ -144,9 +166,8 @@ async def create_campaign(request: Request):
                     budget=body.get("budget", 0.0),
                     spent=body.get("spent", 0.0),  # VULN: mass assignment
                     target_audience=body.get("target_audience", ""),
-                    start_date=body.get("start_date"),
-                    end_date=body.get("end_date"),
                     created_by=body.get("created_by"),
+                    **dates,
                 )
                 db.add(campaign)
                 await db.flush()
@@ -169,18 +190,26 @@ async def list_campaign_leads(
     limit: int = Query(default=100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(default=0, ge=0, description="Rows to skip"),
 ):
-    """List leads for campaign — VULN: no auth check."""
+    """List leads for a campaign."""
+    return await _list_leads(campaign_id, status, limit, offset)
+
+
+async def _list_leads(campaign_id: int | None, status: str, limit: int, offset: int):
     tracer = tracer_fn()
 
     with tracer.start_as_current_span("campaigns.leads.list") as span:
-        span.set_attribute("campaign.id", campaign_id)
+        if campaign_id is not None:
+            span.set_attribute("campaign.id", campaign_id)
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.campaign_leads"):
                 query = ("SELECT l.*, c.name as customer_name FROM leads l "
                          "LEFT JOIN customers c ON l.customer_id = c.id "
-                         "WHERE l.campaign_id = :cid")
-                params = {"cid": campaign_id}
+                         "WHERE 1=1")
+                params = {}
+                if campaign_id is not None:
+                    query += " AND l.campaign_id = :cid"
+                    params["cid"] = campaign_id
                 if status:
                     query += " AND l.status = :status"
                     params["status"] = status

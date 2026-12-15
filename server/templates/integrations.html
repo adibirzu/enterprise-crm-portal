@@ -4,9 +4,9 @@
 {% if apm_console_url %}<a class="btn btn-primary" href="{{ apm_console_url }}" target="_blank" rel="noreferrer">Open APM</a>{% endif %}
 {% endblock %}
 {% block content %}
+<p id="topology-error" role="alert" class="state-message error-message" hidden></p>
 <section class="hero-panel compact">
     <div>
-        <p class="hero-kicker">Platform architecture &amp; service topology</p>
         <h2>Full-stack observability: CRM, Drone Shop, ATP, and OCI backends.</h2>
         <p class="hero-copy">Live service health, cross-service distributed traces, and drilldown navigation into APM, Log Analytics, DB Management, and Operations Insights.</p>
     </div>
@@ -420,7 +420,7 @@ const TELEMETRY_ICONS = {
 
 function normalizeStatus(status) {
     const v = String(status || '').toLowerCase();
-    if (v.includes('healthy') || v === 'connected' || v === 'configured') return 'healthy';
+    if (v === 'healthy' || v === 'connected' || v === 'configured') return 'healthy';
     if (v.includes('degraded')) return 'degraded';
     return 'unhealthy';
 }
@@ -434,13 +434,24 @@ function updateHealthDot(id, status) {
 }
 
 async function refreshTopology() {
+    const banner = document.getElementById('topology-error');
+    try {
+        await loadTopology();
+        banner.hidden = true;
+    } catch (error) {
+        banner.textContent = `Unable to refresh integration health. ${error.message}`;
+        banner.hidden = false;
+    }
+}
+
+async function loadTopology() {
     const [topoResp, modulesResp, readyResp] = await Promise.all([
         _fetch('/api/integrations/topology'),
         _fetch('/api/modules'),
         _fetch('/ready'),
     ]);
-    const data = await topoResp.json();
-    const modules = await modulesResp.json();
+    const data = await readCrmJson(topoResp);
+    const modules = await readCrmJson(modulesResp);
     const ready = await readyResp.json();
 
     // ── Trace context ──
@@ -493,7 +504,7 @@ async function refreshTopology() {
                     ${dep.atp_ocid ? `<span title="${dep.atp_ocid}">ATP OCID ✓</span>` : ''}
                 </div>
             </div>`;
-    }).join('');
+    }).join('') || '<p class="state-message">No integration dependencies are configured.</p>';
 
     // ── Console drilldowns ──
     document.getElementById('integration-drilldowns').innerHTML = (data.drilldowns || []).map(target => `
@@ -550,14 +561,14 @@ async function loadConsoleAccess() {
     const container = document.getElementById('console-access-content');
     try {
         const cfgResp = await _fetch('/api/integrations/console/config');
-        const cfgData = await cfgResp.json();
+        const cfgData = await readCrmJson(cfgResp);
         if (!cfgData.available) {
             container.innerHTML = '<div class="console-not-configured">Control Plane not configured — set <code>CONTROL_PLANE_URL</code> to enable Browser Remote Access.</div>';
             return;
         }
 
         const connResp = await _fetch('/api/integrations/console/connections');
-        const connData = await connResp.json();
+        const connData = await readCrmJson(connResp);
         const conns = connData.connections || [];
 
         if (!conns.length) {
@@ -584,7 +595,7 @@ async function loadConsoleAccess() {
             </div>` : ''}
         `;
     } catch (err) {
-        container.innerHTML = `<div class="console-not-configured">Failed to load console access: ${err.message}</div>`;
+        container.textContent = `Unable to load console access. ${err.message}`;
     }
 }
 loadConsoleAccess();

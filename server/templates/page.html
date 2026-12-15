@@ -1,45 +1,60 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-container" data-module="{{ module }}">
+    {% if unavailable %}
+    <p class="card state-message">{{ unavailable }}</p>
+    {% else %}
     <p id="load-error" role="alert" class="card error-message" hidden></p>
     <div id="stats-section"></div>
     <div class="toolbar">
-        <input type="text" id="search-input" placeholder="Search {{ title }}..." class="search-input">
-        <select id="filter-select" class="search-input" style="max-width:180px;display:none">
+        {% set search_label = 'Search file names' if module == 'files' else 'Search ' ~ title %}
+        <input type="search" id="search-input" aria-label="{{ search_label }}" placeholder="{{ search_label }}" class="search-input">
+        <select id="filter-select" aria-label="Filter {{ title }}" class="search-input" style="max-width:180px;display:none">
             <option value="">All</option>
         </select>
-        <button onclick="loadData()" class="btn btn-primary">Refresh</button>
-        <button onclick="showCreateForm()" class="btn btn-success" id="btn-create" style="display:none">+ New</button>
+        <button onclick="loadData()" class="btn btn-secondary">Refresh</button>
+        <button onclick="showCreateForm()" class="btn btn-primary" id="btn-create" style="display:none">{{ 'Upload file' if module == 'files' else 'New record' }}</button>
     </div>
-    <div class="card">
+    {% if module == 'files' %}<p id="file-upload-status" class="state-message" role="status" hidden></p>{% endif %}
+    <div class="card table-card" tabindex="0" role="region" aria-label="{{ title }} table">
         <table class="data-table" id="data-table">
             <thead id="table-head"></thead>
             <tbody id="table-body">
-                <tr><td colspan="10">Loading...</td></tr>
+                <tr><td colspan="10" class="table-state">Loading {{ title | lower }}…</td></tr>
             </tbody>
         </table>
     </div>
     <div id="detail-panel" class="detail-panel hidden">
         <div class="detail-header">
             <h3 id="detail-title">Details</h3>
-            <button onclick="closeDetail()" class="btn-close">&times;</button>
+            <button onclick="closeDetail()" class="btn-close" aria-label="Close panel">&times;</button>
         </div>
         <div id="detail-body"></div>
     </div>
     <div id="create-form" class="create-form hidden">
         <div class="detail-header">
-            <h3>Create New {{ title }}</h3>
-            <button onclick="closeCreateForm()" class="btn-close">&times;</button>
+            <h3>{{ 'Upload a document' if module == 'files' else 'New record' }}</h3>
+            <button onclick="closeCreateForm()" class="btn-close" aria-label="Close panel">&times;</button>
         </div>
         <form id="new-item-form" onsubmit="createItem(event)">
-            <div id="form-fields"></div>
-            <button type="submit" class="btn btn-primary">Create</button>
+            <div id="form-fields">
+                {% if module == 'files' %}
+                <label for="document-file">Document</label>
+                <input id="document-file" type="file" name="file" class="form-input" aria-describedby="upload-help"
+                       accept=".csv,.docx,.json,.pdf,.txt,.xlsx" required>
+                <p id="upload-help" class="helper-text">CSV, DOCX, JSON, PDF, TXT, or XLSX. Up to 10 MiB per file.</p>
+                {% endif %}
+            </div>
+            <p id="create-error" class="state-message error-message" role="alert" hidden></p>
+            <button type="submit" class="btn btn-primary">{{ 'Upload' if module == 'files' else 'Create' }}</button>
         </form>
     </div>
+    {% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
+{% if not unavailable %}
 <script nonce="{{ request.state.csp_nonce if request and request.state and request.state.csp_nonce else '' }}">
 const MODULE = '{{ module }}';
 
@@ -50,32 +65,15 @@ const MODULE_CONFIG = {
         searchParam: 'search',
         createFields: ['name', 'email', 'phone', 'company', 'industry', 'revenue', 'notes'],
         dataKey: 'customers',
-        filterKey: 'industry',
-        filterOptions: ['Manufacturing', 'Technology', 'Consulting', 'Conglomerate', 'Enterprise'],
-    },
-    orders: {
-        endpoint: '/api/orders',
-        columns: ['id', 'customer_name', 'total', 'status', 'source_system', 'created_at'],
-        searchParam: 'status',
-        createFields: ['customer_id', 'total', 'notes', 'shipping_address'],
-        dataKey: 'orders',
-        filterKey: 'status',
-        filterOptions: ['pending', 'processing', 'completed', 'cancelled'],
-    },
-    products: {
-        endpoint: '/api/products',
-        columns: ['id', 'name', 'sku', 'price', 'stock', 'category'],
-        searchParam: 'category',
-        createFields: ['name', 'sku', 'description', 'price', 'stock', 'category'],
-        dataKey: 'products',
+        detailKey: 'customer',
     },
     invoices: {
         endpoint: '/api/invoices',
         columns: ['id', 'invoice_number', 'customer_name', 'amount', 'tax', 'status', 'due_date'],
-        searchParam: 'status',
         dataKey: 'invoices',
+        detailKey: 'invoice',
         filterKey: 'status',
-        filterOptions: ['pending', 'paid', 'overdue'],
+        filterOptions: ['pending', 'unpaid', 'paid', 'overdue'],
     },
     tickets: {
         endpoint: '/api/tickets',
@@ -83,6 +81,7 @@ const MODULE_CONFIG = {
         searchParam: 'search',
         createFields: ['customer_id', 'subject', 'description', 'priority', 'assigned_to'],
         dataKey: 'tickets',
+        detailFromList: true,
         filterKey: 'status',
         filterOptions: ['open', 'in_progress', 'resolved', 'closed'],
     },
@@ -91,33 +90,40 @@ const MODULE_CONFIG = {
         columns: ['id', 'name', 'report_type', 'created_by', 'created_at'],
         createFields: ['name', 'report_type', 'query'],
         dataKey: 'reports',
+        detailFromList: true,
     },
     admin: {
         endpoint: '/api/admin/users',
         columns: ['id', 'username', 'email', 'role', 'is_active', 'last_login'],
         dataKey: 'users',
+        allowDetail: false,
     },
     files: {
         endpoint: '/api/files',
         columns: ['filename', 'size', 'type', 'created_at'],
         dataKey: 'files',
-        createFields: ['filename'],
+        searchParam: 'search',
+        upload: true,
+        allowDetail: false,
+        emptyMessage: 'No files uploaded yet. Use Upload file to add a document.',
     },
     campaigns: {
         endpoint: '/api/campaigns',
         columns: ['id', 'name', 'campaign_type', 'status', 'budget', 'spent', 'lead_count', 'start_date'],
-        searchParam: 'status',
+        searchParam: 'campaign_type',
         createFields: ['name', 'campaign_type', 'status', 'budget', 'target_audience', 'start_date', 'end_date'],
         dataKey: 'campaigns',
+        detailKey: 'campaign',
         filterKey: 'status',
         filterOptions: ['active', 'draft', 'completed', 'paused'],
     },
     shipping: {
         endpoint: '/api/shipping',
         columns: ['id', 'tracking_number', 'carrier', 'status', 'origin_region', 'destination_region', 'weight_kg', 'estimated_delivery'],
-        searchParam: 'status',
-        createFields: ['order_id', 'tracking_number', 'carrier', 'origin_region', 'destination_region', 'weight_kg', 'shipping_cost'],
+        searchParam: 'carrier',
+        {% if isolated_demo_mode %}createFields: ['order_id', 'tracking_number', 'carrier', 'origin_region', 'destination_region', 'weight_kg', 'shipping_cost'],{% endif %}
         dataKey: 'shipments',
+        detailKey: 'shipment',
         filterKey: 'status',
         filterOptions: ['processing', 'shipped', 'in_transit', 'delivered', 'returned'],
     },
@@ -128,9 +134,10 @@ const MODULE_CONFIG = {
         allowDetail: false,
     },
     leads: {
-        endpoint: '/api/campaigns/1/leads',
+        endpoint: '/api/campaigns/leads',
         columns: ['id', 'email', 'name', 'source', 'status', 'score', 'converted_at'],
         dataKey: 'leads',
+        allowDetail: false,
     },
     warehouses: {
         endpoint: '/api/shipping/warehouses',
@@ -138,15 +145,34 @@ const MODULE_CONFIG = {
         dataKey: 'warehouses',
         allowDetail: false,
     },
-    settings: {
-        endpoint: '/api/simulate/status',
-        columns: [],
-        dataKey: 'simulation',
-        allowDetail: false,
-    },
 };
 
 const config = MODULE_CONFIG[MODULE] || {};
+let currentRows = [];
+let loadSequence = 0;
+
+function escapeCell(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]);
+}
+
+function statusBadge(value) {
+    const label = String(value ?? 'Unknown');
+    const token = label.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    return `<span class="badge badge-${token}">${escapeCell(label.replaceAll('_', ' '))}</span>`;
+}
+
+async function readModuleResponse(response) {
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.error || data === null) {
+        const validation = Array.isArray(data?.detail) ? data.detail[0]?.msg : null;
+        const message = [data?.detail, data?.error, validation]
+            .find(value => typeof value === 'string' && value.trim());
+        throw new Error(message || (response.ok ? 'Unexpected response format' : `HTTP ${response.status}`));
+    }
+    return data;
+}
 
 /* ── Stats Cards ────────────────────────────────────── */
 
@@ -241,11 +267,11 @@ function renderStats(items) {
     if (!sc) { document.getElementById('stats-section').innerHTML = ''; return; }
     const stats = sc.compute(items);
     document.getElementById('stats-section').innerHTML = `
-        <div class="dashboard-grid" style="grid-template-columns:repeat(${Math.min(stats.length, 5)},1fr)">
+        <div class="metrics-grid">
             ${stats.map(s => `
                 <div class="card metric-card">
-                    <h3>${s.label}</h3>
-                    <div class="metric-value" style="${s.warn ? 'color:var(--danger)' : s.accent ? '' : 'color:var(--text-primary);font-size:2rem'}">${s.value}</div>
+                    <h3>${escapeCell(s.label)}</h3>
+                    <div class="metric-value ${s.warn ? 'is-warning' : s.accent ? '' : 'is-neutral'}">${escapeCell(s.value)}</div>
                 </div>
             `).join('')}
         </div>`;
@@ -255,11 +281,11 @@ function renderStats(items) {
 
 function detailField(label, value, opts = {}) {
     if (value === null || value === undefined || value === '') return '';
-    let display = value;
+    let display = escapeCell(value);
     if (opts.money) display = '$' + Number(value).toLocaleString();
-    if (opts.badge) display = `<span class="badge badge-${value}">${value}</span>`;
+    if (opts.badge) display = statusBadge(value);
     if (opts.date && value) display = new Date(value).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-    if (opts.pre) display = `<pre style="margin:0">${typeof value === 'object' ? JSON.stringify(value, null, 2) : value}</pre>`;
+    if (opts.pre) display = `<pre style="margin:0">${escapeCell(typeof value === 'object' ? JSON.stringify(value, null, 2) : value)}</pre>`;
     return `<div style="margin-bottom:14px"><div style="color:var(--text-muted);font-size:0.75rem;letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">${label}</div><div style="font-size:1rem">${display}</div></div>`;
 }
 
@@ -271,9 +297,6 @@ function renderDetailActions(data) {
     }
     if (MODULE === 'invoices' && data.status === 'paid') {
         actions.push(`<a class="btn btn-secondary" href="/api/invoices/${data.id}/pdf" target="_blank">Download PDF</a>`);
-    }
-    if (MODULE === 'reports') {
-        actions.push(`<button class="btn btn-primary" onclick="executeReport(${data.id})">Execute Report</button>`);
     }
     return actions.length ? `<div style="display:flex;gap:10px;margin-bottom:18px">${actions.join('')}</div>` : '';
 }
@@ -302,7 +325,7 @@ const DETAIL_RENDERERS = {
             leadsHtml = `<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:16px">
                 <h3 style="margin-bottom:12px">Leads (${data.leads.length})</h3>
                 <table class="data-table"><thead><tr><th>Name</th><th>Email</th><th>Source</th><th>Status</th><th>Score</th></tr></thead><tbody>
-                ${data.leads.map(l => `<tr><td>${l.name||'—'}</td><td>${l.email}</td><td>${l.source||'—'}</td><td><span class="badge badge-${l.status}">${l.status}</span></td><td>${l.score||0}</td></tr>`).join('')}
+                ${data.leads.map(l => `<tr><td>${escapeCell(l.name || '—')}</td><td>${escapeCell(l.email)}</td><td>${escapeCell(l.source || '—')}</td><td>${statusBadge(l.status)}</td><td>${l.score||0}</td></tr>`).join('')}
                 </tbody></table></div>`;
         }
         return `
@@ -371,8 +394,8 @@ const DETAIL_RENDERERS = {
         const priorityColors = { critical: 'var(--danger)', high: 'var(--warning)', medium: 'var(--accent)', low: 'var(--text-secondary)' };
         return `
             <div style="display:flex;gap:10px;margin-bottom:18px">
-                <span class="badge badge-${data.status}">${data.status}</span>
-                <span style="background:${priorityColors[data.priority] || 'var(--text-muted)'}22;color:${priorityColors[data.priority] || 'var(--text-muted)'};border-radius:999px;padding:0.25rem 0.65rem;font-size:0.75rem">${data.priority}</span>
+                ${statusBadge(data.status)}
+                <span style="background:${priorityColors[data.priority] || 'var(--text-muted)'}22;color:${priorityColors[data.priority] || 'var(--text-muted)'};border-radius:999px;padding:0.25rem 0.65rem;font-size:0.75rem">${escapeCell(data.priority)}</span>
             </div>
             ${detailField('Subject', data.subject)}
             ${detailField('Description', data.description)}
@@ -389,7 +412,7 @@ const DETAIL_RENDERERS = {
             ordersHtml = `<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:16px">
                 <h3 style="margin-bottom:12px">Orders (${data.orders.length})</h3>
                 <table class="data-table"><thead><tr><th>ID</th><th>Total</th><th>Status</th><th>Date</th></tr></thead><tbody>
-                ${data.orders.map(o => `<tr><td>#${o.id}</td><td>$${(o.total||0).toLocaleString()}</td><td><span class="badge badge-${o.status}">${o.status}</span></td><td>${o.created_at ? new Date(o.created_at).toLocaleDateString() : '—'}</td></tr>`).join('')}
+                ${data.orders.map(o => `<tr><td>#${o.id}</td><td>$${(o.total||0).toLocaleString()}</td><td>${statusBadge(o.status)}</td><td>${o.created_at ? new Date(o.created_at).toLocaleDateString() : '—'}</td></tr>`).join('')}
                 </tbody></table></div>`;
         }
         return `
@@ -423,26 +446,28 @@ const DETAIL_RENDERERS = {
 function formatCell(col, value, item) {
     if (value === null || value === undefined) return '—';
     if (col === 'status' || col === 'priority' || col === 'sync_status' || col === 'backlog_status')
-        return `<span class="badge badge-${value}">${value}</span>`;
+        return statusBadge(value);
     if (col.match(/price|total|revenue|amount|tax|budget|spent|shipping_cost/))
         return '$' + Number(value).toLocaleString();
     if (col.match(/created_at|updated_at|due_date|start_date|end_date|estimated_delivery|actual_delivery|last_login|converted_at/) && value)
         return new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    if (col === 'weight_kg') return value + ' kg';
-    if (col === 'carrier') return (value || '').toUpperCase();
+    if (col === 'size') return Number(value).toLocaleString() + ' B';
+    if (col === 'weight_kg') return Number(value).toLocaleString() + ' kg';
+    if (col === 'carrier') return escapeCell(String(value).toUpperCase());
     if (col === 'score' && MODULE === 'leads') {
         const color = value >= 70 ? 'var(--success)' : value >= 40 ? 'var(--warning)' : 'var(--text-muted)';
-        return `<span style="color:${color};font-weight:600">${value}</span>`;
+        return `<span style="color:${color};font-weight:600">${escapeCell(value)}</span>`;
     }
-    if (col === 'lead_count') return `<span style="color:var(--accent-strong)">${value}</span>`;
+    if (col === 'lead_count') return `<span style="color:var(--accent-strong)">${escapeCell(value)}</span>`;
     if (col === 'is_active') return value ? '<span style="color:var(--success)">Active</span>' : '<span style="color:var(--danger)">Inactive</span>';
-    return value;
+    return escapeCell(value);
 }
 
 /* ── Data Loading ───────────────────────────────────── */
 
 async function loadData() {
-    const search = document.getElementById('search-input').value;
+    const sequence = ++loadSequence;
+    const search = document.getElementById('search-input').value?.trim();
     const filter = document.getElementById('filter-select').value;
     let url = config.endpoint || '/api/' + MODULE;
     const params = [];
@@ -453,15 +478,11 @@ async function loadData() {
     const banner = document.getElementById('load-error');
     const tableBody = document.getElementById('table-body');
     try {
-        const response = await _fetch(url);
-        const data = await response.json().catch(() => null);
+        const data = await _fetch(url).then(readModuleResponse);
+        if (sequence !== loadSequence) return;
         const items = data?.[config.dataKey] ?? data;
-        if (!response.ok || !Array.isArray(items)) {
-            const message = [data?.detail, data?.error]
-                .find(value => typeof value === 'string' && value.trim());
-            const fallback = response.ok ? 'Unexpected response format' : `HTTP ${response.status}`;
-            throw new Error(message || fallback);
-        }
+        if (!Array.isArray(items)) throw new Error('Unexpected response format');
+        currentRows = items;
         const cols = config.columns || Object.keys(items[0] || {});
 
         renderStats(items);
@@ -470,15 +491,23 @@ async function loadData() {
         document.getElementById('table-head').innerHTML =
             '<tr>' + cols.map(c => `<th>${prettyCol(c)}</th>`).join('') + '</tr>';
 
-        tableBody.innerHTML = items.length ?
-            items.map(item =>
-                `<tr ${config.allowDetail === false ? '' : `onclick="showDetail(${item.id || 0})" style="cursor:pointer"`}>` +
-                cols.map(c => `<td>${formatCell(c, item[c], item)}</td>`).join('') + '</tr>'
-            ).join('') :
-            `<tr><td colspan="${cols.length}" style="text-align:center;padding:32px;color:var(--text-muted)">No ${MODULE} found</td></tr>`;
+        const emptyMessage = search || filter
+            ? 'No matching records. Clear the search or filter to see more.'
+            : config.emptyMessage || `No ${MODULE} found`;
+        tableBody.innerHTML = items.length ? items.map(item => {
+            const id = Number(item.id);
+            return '<tr>' + cols.map((col, index) => {
+                const value = formatCell(col, item[col], item);
+                const canOpen = index === 0 && config.allowDetail !== false && Number.isSafeInteger(id) && id > 0;
+                return `<td>${canOpen ? `<button type="button" class="table-link" onclick="showDetail(${id})">${value}</button>` : value}</td>`;
+            }).join('') + '</tr>';
+        }).join('') : `<tr><td colspan="${cols.length}" class="table-state">${emptyMessage}</td></tr>`;
         banner.hidden = true;
         banner.textContent = '';
     } catch (error) {
+        if (sequence !== loadSequence) return;
+        currentRows = [];
+        document.getElementById('table-head').innerHTML = '';
         document.getElementById('stats-section').innerHTML = '';
         tableBody.innerHTML = '';
         banner.textContent = `Unable to load data. ${error.message}`;
@@ -486,82 +515,106 @@ async function loadData() {
     }
 }
 
-function showDetail(id) {
+async function showDetail(id) {
     if (config.allowDetail === false) return;
-    _fetch(`${config.endpoint}/${id}`)
-        .then(r => r.json())
-        .then(data => {
-            const renderer = DETAIL_RENDERERS[MODULE];
-            document.getElementById('detail-title').textContent =
-                data.name || data.subject || data.invoice_number || data.tracking_number || `${MODULE} #${id}`;
-            document.getElementById('detail-body').innerHTML = renderer
-                ? renderer(data)
-                : `<pre>${JSON.stringify(data, null, 2)}</pre>`;
-            document.getElementById('detail-panel').classList.remove('hidden');
-        });
+    closeCreateForm();
+    const title = document.getElementById('detail-title');
+    const body = document.getElementById('detail-body');
+    const panel = document.getElementById('detail-panel');
+    title.textContent = 'Details';
+    body.textContent = 'Loading details…';
+    panel.classList.remove('hidden');
+    try {
+        const payload = config.detailFromList
+            ? currentRows.find(item => Number(item.id) === id)
+            : await _fetch(`${config.endpoint}/${id}`).then(readModuleResponse);
+        const data = config.detailKey ? payload?.[config.detailKey] : payload;
+        if (!data) throw new Error('The record could not be found.');
+        title.textContent = data.name || data.subject || data.invoice_number || data.tracking_number || `Record #${id}`;
+        body.innerHTML = DETAIL_RENDERERS[MODULE](data);
+    } catch (error) {
+        body.textContent = `Unable to load details. ${error.message}`;
+    }
 }
 
 function closeDetail() { document.getElementById('detail-panel').classList.add('hidden'); }
 
 function showCreateForm() {
-    if (!config.createFields) return;
-    const fields = config.createFields.map(f => {
-        const type = f.match(/date/) ? 'date' : f.match(/price|amount|budget|cost|revenue|total|stock|weight/) ? 'number' : 'text';
-        return `<label>${f.replace(/_/g, ' ')}</label><input type="${type}" name="${f}" class="form-input" ${f.match(/name|subject|title/) ? 'required' : ''}>`;
-    }).join('');
-    document.getElementById('form-fields').innerHTML = fields;
+    closeDetail();
+    if (config.createFields) {
+        const fields = config.createFields.map(f => {
+            const type = /date/.test(f) ? 'date'
+                : /price|amount|budget|cost|revenue|total|stock|weight|_id$/.test(f) ? 'number' : 'text';
+            return `<label for="field-${f}">${f.replaceAll('_', ' ')}</label><input id="field-${f}" type="${type}" name="${f}" class="form-input" ${type === 'number' ? 'step="any"' : ''} ${/name|subject|title|_id$/.test(f) ? 'required' : ''}>`;
+        }).join('');
+        document.getElementById('form-fields').innerHTML = fields;
+    }
+    document.getElementById('create-error').hidden = true;
     document.getElementById('create-form').classList.remove('hidden');
+    document.getElementById('form-fields').querySelector('input')?.focus();
 }
 
 function closeCreateForm() { document.getElementById('create-form').classList.add('hidden'); }
 
-function createItem(e) {
-    e.preventDefault();
-    const form = new FormData(e.target);
-    const body = {};
-    form.forEach((v, k) => { body[k] = v; });
-    _fetch(config.endpoint, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body),
-    }).then(r => r.json()).then(() => { closeCreateForm(); loadData(); });
+async function createItem(event) {
+    event.preventDefault();
+    const form = event.target;
+    const button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    const errorBanner = document.getElementById('create-error');
+    errorBanner.hidden = true;
+    const fields = new FormData(form);
+    const options = {method: 'POST', body: fields};
+    if (!config.upload) {
+        const record = {};
+        for (const [key, value] of fields) {
+            if (value !== '') record[key] = form.elements[key].type === 'number' ? Number(value) : value;
+        }
+        options.headers = {'Content-Type': 'application/json'};
+        options.body = JSON.stringify(record);
+    }
+    button.disabled = true;
+    try {
+        const result = await _fetch(config.endpoint, options).then(readModuleResponse);
+        if (config.upload) {
+            document.getElementById('search-input').value = '';
+            const status = document.getElementById('file-upload-status');
+            status.textContent = `Uploaded ${result.filename}.`;
+            status.hidden = false;
+        }
+        form.reset();
+        closeCreateForm();
+        await loadData();
+    } catch (error) {
+        errorBanner.textContent = error.message;
+        errorBanner.hidden = false;
+    } finally {
+        button.disabled = false;
+    }
 }
-
-/* ── Module-Specific Actions ────────────────────────── */
 
 async function payInvoice(id) {
-    await _fetch(`/api/invoices/${id}/pay`, { method: 'POST' });
-    showDetail(id);
-    loadData();
-}
-
-async function executeReport(id) {
-    const output = document.getElementById('report-output');
-    if (output) output.innerHTML = '<p style="color:var(--text-muted)">Executing...</p>';
     try {
-        const resp = await _fetch(`/api/reports/${id}`, { method: 'GET' });
-        const report = await resp.json();
-        if (report.query) {
-            const execResp = await _fetch('/api/reports/execute', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ query: report.query }),
-            });
-            const result = await execResp.json();
-            if (output) {
-                output.innerHTML = `<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:16px">
-                    <h3 style="margin-bottom:12px">Query Results</h3>
-                    <pre>${JSON.stringify(result, null, 2)}</pre></div>`;
-            }
-        }
-    } catch (e) {
-        if (output) output.innerHTML = `<p style="color:var(--danger)">Error: ${e.message}</p>`;
+        await _fetch(`/api/invoices/${id}/pay`, { method: 'POST' }).then(readModuleResponse);
+        await showDetail(id);
+        await loadData();
+    } catch (error) {
+        const banner = document.getElementById('load-error');
+        banner.textContent = `Unable to mark invoice as paid. ${error.message}`;
+        banner.hidden = false;
     }
 }
 
 /* ── Init ───────────────────────────────────────────── */
 
-if (config.createFields) document.getElementById('btn-create').style.display = '';
+if (config.createFields || config.upload) document.getElementById('btn-create').style.display = '';
+const searchInput = document.getElementById('search-input');
+searchInput.hidden = !config.searchParam;
+if (config.searchParam === 'campaign_type' || config.searchParam === 'carrier') {
+    const label = config.searchParam === 'carrier' ? 'Filter by carrier' : 'Filter by campaign type';
+    searchInput.placeholder = label;
+    searchInput.setAttribute('aria-label', label);
+}
 
 if (config.filterOptions) {
     const sel = document.getElementById('filter-select');
@@ -580,4 +633,5 @@ document.getElementById('search-input').addEventListener('keyup', (e) => {
 
 loadData();
 </script>
+{% endif %}
 {% endblock %}
