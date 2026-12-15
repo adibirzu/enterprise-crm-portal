@@ -17,7 +17,7 @@ const elements = new Map();
 const document = {
     createElement() {
         return { innerHTML: '', textContent: '', hidden: true, style: {},
-            addEventListener() {}, appendChild() {} };
+            addEventListener() {}, appendChild() {}, setAttribute() {} };
     },
     getElementById(id) {
         if (!elements.has(id)) elements.set(id, this.createElement());
@@ -53,11 +53,11 @@ async function capture(load) {
 
 
 @pytest.fixture
-def signed_in_client(crm_client, monkeypatch):
+def signed_in_client(isolated_demo_client, monkeypatch):
     monkeypatch.setattr(auth, "get_current_user", lambda request: {
         "user_id": 1, "username": "test-user", "role": "viewer",
     })
-    return crm_client
+    return isolated_demo_client
 
 
 @pytest.mark.parametrize(("module", "status", "body", "message"), [

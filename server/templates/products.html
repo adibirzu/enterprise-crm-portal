@@ -18,9 +18,8 @@
 {% block content %}
 <div class="hero-panel compact">
     <div>
-        <p class="hero-kicker">CRM-managed inventory control</p>
         <h2>Edit products directly from CRM.</h2>
-        <p class="hero-copy">Use this workspace to adjust stock, pricing, descriptions, categories, and shop assignment. Every save updates the database and publishes the change to the shop integration.</p>
+        <p class="hero-copy">Use this workspace to adjust stock, pricing, descriptions, categories, and shop assignment. Changes are saved in CRM. Sync feedback shows whether the connected shop received the update.</p>
     </div>
 </div>
 
@@ -107,7 +106,7 @@
 
 <div class="card" id="product-feedback-card">
     <h3>Product Status</h3>
-    <p id="product-feedback" class="catalog-feedback">Loading product management workspace...</p>
+    <p id="product-feedback" class="catalog-feedback" role="status">Loading product management workspace...</p>
 </div>
 
 <div id="detail-panel" class="detail-panel hidden">

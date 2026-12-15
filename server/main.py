@@ -39,6 +39,7 @@ from server.security.request_id import RequestIdMiddleware as _ReqId
 
 # Module routers
 from server.modules.auth import router as auth_router
+from server.modules._authz import ADMIN_ROLES
 from server.modules.customers import router as customers_router
 from server.modules.orders import router as orders_router
 from server.modules.products import router as products_router
@@ -247,13 +248,13 @@ async def list_modules():
             {"name": "invoices", "label": "Invoices", "endpoints": 3, "related_to": ["orders"]},
             {"name": "tickets", "label": "Support Tickets", "endpoints": 4, "related_to": ["customers"]},
             {"name": "campaigns", "label": "Campaigns", "endpoints": 6, "related_to": ["leads", "customers", "analytics"]},
-            {"name": "leads", "label": "Leads", "endpoints": 3, "related_to": ["campaigns", "customers"]},
+            {"name": "leads", "label": "Leads", "endpoints": 4, "related_to": ["campaigns", "customers"]},
             {"name": "shipping", "label": "Shipping", "endpoints": 6, "related_to": ["orders", "warehouses", "analytics"]},
             {"name": "warehouses", "label": "Warehouses", "endpoints": 1, "related_to": ["shipping"]},
             {"name": "analytics", "label": "Analytics", "endpoints": 6, "related_to": ["customers", "orders", "campaigns", "shipping", "leads"]},
             {"name": "reports", "label": "Reports", "endpoints": 3, "related_to": ["customers", "orders", "products"]},
             {"name": "admin", "label": "Admin", "endpoints": 3, "related_to": ["users", "audit_logs"]},
-            {"name": "files", "label": "Files", "endpoints": 4, "related_to": ["admin"]},
+            {"name": "files", "label": "Files", "endpoints": 6, "related_to": ["admin"]},
             {"name": "dashboard", "label": "Dashboard", "endpoints": 4, "related_to": ["customers", "orders", "invoices", "tickets"]},
             {"name": "simulation", "label": "Simulation", "endpoints": 5, "related_to": ["dashboard"]},
             {"name": "integrations", "label": "Integrations", "endpoints": 6,
@@ -264,7 +265,7 @@ async def list_modules():
              "cross_service": True},
         ],
         "total_modules": 18,
-        "total_endpoints": 77,
+        "total_endpoints": 80,
     }
 
 
@@ -297,6 +298,15 @@ def _render_page(request: Request, page: str, title: str, **context):
     """Render an HTML page with RUM injection."""
     if templates is None:
         return HTMLResponse(f"<h1>{title}</h1><p>Templates not configured</p>")
+    isolated_demo_mode = request.state.isolated_demo_mode
+    user = getattr(request.state, "current_user", None) or {}
+    is_admin = (user.get("role") or "").strip().lower() in ADMIN_ROLES
+    unavailable = None
+    module = context.get("module")
+    if module in {"customers", "invoices", "tickets", "reports", "campaigns", "leads"} and not isolated_demo_mode:
+        unavailable = "This workspace is available in isolated demo mode."
+    elif module == "admin" and not is_admin:
+        unavailable = "This workspace requires an administrator account."
     # Starlette >= 0.46 — must pass request as first positional arg.
     return templates.TemplateResponse(
         request,
@@ -315,7 +325,9 @@ def _render_page(request: Request, page: str, title: str, **context):
             "db_management_console_url": cfg.db_management_console_url,
             "log_analytics_console_url": cfg.log_analytics_console_url,
             "atp_connection_name": cfg.atp_connection_name,
-            "isolated_demo_mode": cfg.isolated_demo_mode,
+            "isolated_demo_mode": isolated_demo_mode,
+            "is_admin": is_admin,
+            "unavailable": unavailable,
             **context,
         }
     )

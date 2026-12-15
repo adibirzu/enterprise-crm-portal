@@ -128,11 +128,13 @@ function appendOutput(elId, label, data) {
 async function pollStatus() {
     try {
         const r = await _fetch('/api/simulate/status');
-        const d = await r.json();
-        _lastState = d.simulation || {};
+        const d = await readCrmJson(r);
+        _lastState = d.simulation;
         renderStatusPills(_lastState);
         updateToggleButtons(_lastState);
-    } catch (e) { /* silent */ }
+    } catch (e) {
+        document.getElementById('status-pills').textContent = 'Simulation status unavailable.';
+    }
 }
 
 function renderStatusPills(s) {
@@ -328,22 +330,32 @@ async function droneShopStatus() {
 
 // ── Dropdown population ──────────────────────────────────────────
 async function loadDropdowns() {
-    try {
-        const [cr, pr] = await Promise.all([
-            _fetch('/api/customers').then(r => r.json()),
-            _fetch('/api/products').then(r => r.json()),
-        ]);
-        const custSel = document.getElementById('go-customer');
-        custSel.innerHTML = '<option value="">Random customer</option>';
-        (cr.data || cr || []).slice(0, 50).forEach(c => {
-            custSel.innerHTML += `<option value="${c.id}">${c.name} (${c.company || ''})</option>`;
-        });
-        const prodSel = document.getElementById('go-product');
-        prodSel.innerHTML = '<option value="">Random product</option>';
-        (pr.data || pr || []).slice(0, 50).forEach(p => {
-            prodSel.innerHTML += `<option value="${p.id}">${p.name} — $${p.price}</option>`;
-        });
-    } catch (e) { /* dropdowns stay at default */ }
+    const results = await Promise.allSettled([
+        _fetch('/api/customers').then(readCrmJson),
+        _fetch('/api/products').then(readCrmJson),
+    ]);
+    const menus = [
+        ['go-customer', 'customers', 'Random customer', c => c.company ? `${c.name} (${c.company})` : c.name],
+        ['go-product', 'products', 'Random product', p => `${p.name} · $${Number(p.price).toLocaleString()}`],
+    ];
+    for (const [index, [id, key, placeholder, format]] of menus.entries()) {
+        const select = document.getElementById(id);
+        const result = results[index];
+        const rows = result.value?.[key];
+        select.innerHTML = '';
+        const empty = document.createElement('option');
+        empty.value = '';
+        empty.textContent = Array.isArray(rows)
+            ? (rows.length ? placeholder : `No ${key} available`)
+            : `Unable to load ${key}`;
+        select.append(empty);
+        for (const record of Array.isArray(rows) ? rows.slice(0, 50) : []) {
+            const option = document.createElement('option');
+            option.value = record.id;
+            option.textContent = format(record);
+            select.append(option);
+        }
+    }
 }
 
 // ── Init ─────────────────────────────────────────────────────────

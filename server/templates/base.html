@@ -35,11 +35,10 @@
     {% endif %}
 </head>
 <body>
-    <nav class="sidebar">
+    <nav class="sidebar" aria-label="CRM">
         <div class="sidebar-header">
             <img src="/static/img/octo-icon.png" alt="OCTO" class="sidebar-logo">
             <div>
-                <p class="eyebrow">Platform application</p>
                 <h2>{{ brand_name }}</h2>
                 <div class="sidebar-meta">
                     <span class="version">v{{ app_version }}</span>
@@ -49,25 +48,28 @@
             </div>
         </div>
         <ul class="nav-menu">
-            <li><a href="/" data-journey="nav_dashboard" class="{% if nav_key == 'dashboard' %}active{% endif %}">Dashboard</a></li>
-            <li><a href="/customers" data-journey="nav_customers" class="{% if nav_key == 'customers' %}active{% endif %}">Customers</a></li>
-            <li><a href="/orders" data-journey="nav_orders" class="{% if nav_key == 'orders' %}active{% endif %}">Orders</a></li>
-            <li><a href="/products" data-journey="nav_products" class="{% if nav_key == 'products' %}active{% endif %}">Products</a></li>
-            <li><a href="/catalog" data-journey="nav_catalog" class="{% if nav_key == 'catalog' %}active{% endif %}">Storefront</a></li>
-            <li><a href="/invoices" data-journey="nav_invoices" class="{% if nav_key == 'invoices' %}active{% endif %}">Invoices</a></li>
-            <li><a href="/tickets" data-journey="nav_tickets" class="{% if nav_key == 'tickets' %}active{% endif %}">Support</a></li>
-            <li><a href="/campaigns" data-journey="nav_campaigns" class="{% if nav_key == 'campaigns' %}active{% endif %}">Campaigns</a></li>
-            <li><a href="/shipping" data-journey="nav_shipping" class="{% if nav_key == 'shipping' %}active{% endif %}">Shipping</a></li>
-            <li><a href="/analytics" data-journey="nav_analytics" class="{% if nav_key == 'analytics' %}active{% endif %}">Analytics</a></li>
-            <li><a href="/integrations" data-journey="nav_integrations" class="{% if nav_key == 'integrations' %}active{% endif %}">Integrations</a></li>
-            <li><a href="/observability" data-journey="nav_observability" class="{% if nav_key == 'observability' %}active{% endif %}">360 Monitoring</a></li>
-            <li class="separator"></li>
-            <li><a href="/reports" data-journey="nav_reports" class="{% if nav_key == 'reports' %}active{% endif %}">Reports</a></li>
-            <li><a href="/files" data-journey="nav_files" class="{% if nav_key == 'files' %}active{% endif %}">Files</a></li>
-            <li><a href="/admin" data-journey="nav_admin" class="{% if nav_key == 'admin' %}active{% endif %}">Admin</a></li>
-            {% if isolated_demo_mode %}
-            <li><a href="/settings" data-journey="nav_simulation" class="{% if nav_key == 'settings' %}active{% endif %}">Simulation</a></li>
+            {% for path, key, label, demo_only in [
+                ('/', 'dashboard', 'Dashboard', false),
+                ('/customers', 'customers', 'Customers', true),
+                ('/orders', 'orders', 'Orders', false),
+                ('/products', 'products', 'Products', false),
+                ('/catalog', 'catalog', 'Storefront', false),
+                ('/invoices', 'invoices', 'Invoices', true),
+                ('/tickets', 'tickets', 'Support', true),
+                ('/campaigns', 'campaigns', 'Campaigns', true),
+                ('/shipping', 'shipping', 'Shipping', false),
+                ('/analytics', 'analytics', 'Analytics', false),
+                ('/integrations', 'integrations', 'Integrations', false),
+                ('/observability', 'observability', '360 Monitoring', false),
+                ('/reports', 'reports', 'Reports', true),
+                ('/files', 'files', 'Files', false),
+                ('/admin', 'admin', 'Admin', false),
+                ('/settings', 'settings', 'Simulation', true)
+            ] %}
+            {% if (not demo_only or isolated_demo_mode) and (key != 'admin' or is_admin) %}
+            <li><a href="{{ path }}" data-journey="nav_{{ 'simulation' if key == 'settings' else key }}"{% if nav_key == key %} class="active" aria-current="page"{% endif %}>{{ label }}</a></li>
             {% endif %}
+            {% endfor %}
         </ul>
         <div class="sidebar-footer">
             <div class="sidebar-links">
@@ -86,7 +88,6 @@
     <main class="content">
         <header class="content-header">
             <div>
-                <p class="eyebrow">Telemetry-correlated CRM cockpit</p>
                 <h1>{{ title }}</h1>
             </div>
             <div class="header-actions">

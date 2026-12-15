@@ -7,10 +7,14 @@ Vulnerabilities:
 - SSRF via URL-based file import
 """
 
+from datetime import datetime, timezone
+from mimetypes import guess_type
 import os
+from pathlib import Path
+import stat
 import tempfile
 
-from fastapi import APIRouter, Request, UploadFile, File, Query
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import FileResponse, JSONResponse
 import httpx
 
@@ -23,6 +27,72 @@ router = APIRouter(prefix="/api/files", tags=["File Management"])
 tracer_fn = get_tracer
 
 UPLOAD_DIR = tempfile.mkdtemp(prefix="crm_uploads_")
+DOCUMENT_EXTENSIONS = {".csv", ".docx", ".json", ".pdf", ".txt", ".xlsx"}
+MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+
+
+def _file_metadata(filename: str, info: os.stat_result) -> dict:
+    created = getattr(info, "st_birthtime", info.st_mtime)
+    return {
+        "filename": filename,
+        "size": info.st_size,
+        "type": guess_type(filename)[0] or "application/octet-stream",
+        "created_at": datetime.fromtimestamp(created, tz=timezone.utc).isoformat(),
+    }
+
+
+@router.get("")
+def list_files(search: str = Query(default="", max_length=255)):
+    """Return metadata for local files in the CRM workspace."""
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    term = search.strip().casefold()
+    files = []
+    with os.scandir(UPLOAD_DIR) as entries:
+        for entry in entries:
+            if entry.name.startswith(".") or term not in entry.name.casefold():
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append(_file_metadata(entry.name, info))
+    files.sort(key=lambda item: (item["filename"].casefold(), item["filename"]))
+    return {"files": files, "total": len(files)}
+
+
+@router.post("", status_code=201)
+def create_file(file: UploadFile = File(...)):
+    """Save a document and publish its metadata once the write completes."""
+    filename = file.filename or ""
+    if (
+        not filename or filename.strip() != filename or filename.startswith(".")
+        or "/" in filename or "\\" in filename or len(os.fsencode(filename)) > 255
+        or any(ord(char) < 32 or ord(char) == 127 for char in filename)
+    ):
+        raise HTTPException(400, "Use a plain file name without path separators.")
+    if Path(filename).suffix.lower() not in DOCUMENT_EXTENSIONS:
+        raise HTTPException(415, "Choose a CSV, DOCX, JSON, PDF, TXT, or XLSX file.")
+    if file.size is not None and file.size > MAX_DOCUMENT_BYTES:
+        raise HTTPException(413, "Files must be 10 MiB or smaller.")
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    destination = Path(UPLOAD_DIR) / filename
+    with tempfile.NamedTemporaryFile(dir=UPLOAD_DIR, prefix=".upload-") as pending:
+        size = 0
+        while chunk := file.file.read(64 * 1024):
+            size += len(chunk)
+            if size > MAX_DOCUMENT_BYTES:
+                raise HTTPException(413, "Files must be 10 MiB or smaller.")
+            pending.write(chunk)
+        pending.flush()
+        try:
+            os.link(pending.name, destination)
+        except FileExistsError as exc:
+            raise HTTPException(409, "A file with this name already exists.") from exc
+        metadata = _file_metadata(filename, os.fstat(pending.fileno()))
+    business_metrics.record_file_upload(content_type=metadata["type"])
+    return metadata
 
 
 @router.post("/upload")

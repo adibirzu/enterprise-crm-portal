@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-container orders-page">
+    <p id="orders-error" role="alert" class="state-message error-message" hidden></p>
     <div class="hero-strip">
         <div>
-            <p class="eyebrow">ATP-backed order operations</p>
-            <h1>Synced Order Backlog</h1>
+            <h2>Synced Order Backlog</h2>
             <p class="hero-copy">Orders are stored in the app database, synced from octo-drone-shop, and correlated with APM, DB Management, OPSI, and Log Analytics.</p>
         </div>
         <div class="toolbar">
             <button class="btn btn-primary" onclick="syncOrders()">Sync Orders</button>
-            <button class="btn" onclick="loadOrders()">Refresh</button>
+            <button class="btn btn-secondary" onclick="refreshOrders()">Refresh</button>
         </div>
     </div>
 
@@ -38,6 +38,7 @@
                 <h2>Orders</h2>
                 <span class="pill" id="orders-db-target">{{ brand_name }} / {{ service_name }}</span>
             </div>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Orders table">
             <table class="data-table">
                 <thead>
                     <tr>
@@ -53,6 +54,7 @@
                     <tr><td colspan="6">Loading…</td></tr>
                 </tbody>
             </table>
+            </div>
         </div>
 
         <div class="card detail-card">
@@ -71,7 +73,7 @@
 {% block scripts %}
 <script nonce="{{ request.state.csp_nonce if request and request.state and request.state.csp_nonce else '' }}">
 async function loadSummary() {
-    const data = await _fetch('/api/orders/security/summary').then(r => r.json());
+    const data = await _fetch('/api/orders/security/summary').then(readCrmJson);
     document.getElementById('orders-total').textContent = data.total_orders ?? 0;
     document.getElementById('orders-backlog').textContent = data.backlog_orders ?? 0;
     document.getElementById('orders-stale').textContent = data.stale_backlog_orders ?? 0;
@@ -79,57 +81,89 @@ async function loadSummary() {
 }
 
 async function loadOrders() {
-    const data = await _fetch('/api/orders').then(r => r.json());
-    const rows = data.orders || [];
+    const data = await _fetch('/api/orders').then(readCrmJson);
+    const rows = data.orders;
+    if (!Array.isArray(rows)) throw new Error('Unexpected order response.');
     document.getElementById('orders-db-target').textContent = data.database_target || 'database';
     document.getElementById('orders-table-body').innerHTML = rows.map(order => `
-        <tr onclick="showOrder(${order.id})">
-            <td>${order.id}</td>
-            <td>${order.customer_name || 'Unknown'}</td>
+        <tr>
+            <td><button class="table-link" onclick="showOrder(${Number(order.id)})">${Number(order.id)}</button></td>
+            <td>${crmText(order.customer_name || 'Unknown')}</td>
             <td>$${Number(order.total || 0).toLocaleString()}</td>
-            <td><span class="badge badge-${order.status}">${order.status}</span></td>
-            <td>${order.source_system || 'enterprise-crm'}</td>
-            <td><span class="badge badge-${order.backlog_status}">${order.backlog_status}</span></td>
+            <td><span class="badge badge-${crmText(order.status)}">${crmText(order.status)}</span></td>
+            <td>${crmText(order.source_system || 'enterprise-crm')}</td>
+            <td><span class="badge badge-${crmText(order.backlog_status)}">${crmText(order.backlog_status)}</span></td>
         </tr>
-    `).join('') || '<tr><td colspan="6">No orders found</td></tr>';
+    `).join('') || '<tr><td colspan="6" class="table-state">No orders yet.</td></tr>';
 }
 
 async function showOrder(id) {
-    const payload = await fetch(`/api/orders/${id}`).then(r => r.json());
-    const order = payload.order;
-    if (!order) return;
+    const detail = document.getElementById('order-detail-body');
+    detail.textContent = 'Loading order…';
+    let order;
+    try {
+        ({order} = await _fetch(`/api/orders/${id}`).then(readCrmJson));
+        if (!order) throw new Error('Order unavailable.');
+    } catch (error) {
+        detail.textContent = `Unable to load order. ${error.message}`;
+        return;
+    }
 
     document.getElementById('order-correlation-pill').textContent = order.telemetry?.correlation_id || 'no correlation id';
     document.getElementById('order-detail-body').innerHTML = `
         <div class="detail-grid">
-            <div><strong>Order</strong><br>#${order.id} / ${order.source_order_id || 'local'}</div>
-            <div><strong>Customer</strong><br>${order.customer_name || 'Unknown'}<br>${order.customer_email || ''}</div>
-            <div><strong>Status</strong><br>${order.status} / ${order.backlog_status}</div>
-            <div><strong>Sync</strong><br>${order.sync_status || 'local'}<br>${order.last_synced_at || 'n/a'}</div>
+            <div><strong>Order</strong><br>#${Number(order.id)} / ${crmText(order.source_order_id || 'local')}</div>
+            <div><strong>Customer</strong><br>${crmText(order.customer_name || 'Unknown')}<br>${crmText(order.customer_email)}</div>
+            <div><strong>Status</strong><br>${crmText(order.status)} / ${crmText(order.backlog_status)}</div>
+            <div><strong>Sync</strong><br>${crmText(order.sync_status || 'local')}<br>${crmText(order.last_synced_at || 'n/a')}</div>
         </div>
         <div class="detail-block">
             <h3>Items</h3>
-            <pre>${JSON.stringify(order.items || [], null, 2)}</pre>
+            <pre>${crmText(JSON.stringify(order.items || [], null, 2))}</pre>
         </div>
         <div class="detail-block">
             <h3>DB Drilldown</h3>
-            <pre>${JSON.stringify(order.db_drilldown || {}, null, 2)}</pre>
+            <pre>${crmText(JSON.stringify(order.db_drilldown || {}, null, 2))}</pre>
         </div>
         <div class="detail-block">
             <h3>Telemetry</h3>
-            <pre>${JSON.stringify(order.telemetry || {}, null, 2)}</pre>
+            <pre>${crmText(JSON.stringify(order.telemetry || {}, null, 2))}</pre>
         </div>
     `;
 }
 
-async function syncOrders() {
-    const result = await _fetch('/api/orders/sync', {method: 'POST'}).then(r => r.json());
-    document.getElementById('order-correlation-pill').textContent = result.correlation_id || 'sync complete';
-    await loadSummary();
-    await loadOrders();
+async function refreshOrders() {
+    const banner = document.getElementById('orders-error');
+    const results = await Promise.allSettled([loadSummary(), loadOrders()]);
+    const [summary, orders] = results;
+    banner.hidden = results.every(result => result.status === 'fulfilled');
+    if (!banner.hidden) {
+        const failure = results.find(result => result.status === 'rejected');
+        banner.textContent = `Unable to refresh orders. ${failure.reason.message}`;
+    }
+    if (summary.status === 'rejected') {
+        for (const id of ['orders-total', 'orders-backlog', 'orders-stale', 'orders-failed-syncs']) {
+            document.getElementById(id).textContent = '—';
+        }
+    }
+    if (orders.status === 'rejected') {
+        document.getElementById('orders-table-body').innerHTML =
+            '<tr><td colspan="6" class="table-state">Orders unavailable.</td></tr>';
+    }
 }
 
-loadSummary();
-loadOrders();
+async function syncOrders() {
+    try {
+        const result = await _fetch('/api/orders/sync', {method: 'POST'}).then(readCrmJson);
+        document.getElementById('order-correlation-pill').textContent = result.correlation_id || 'Sync complete';
+        await refreshOrders();
+    } catch (error) {
+        const banner = document.getElementById('orders-error');
+        banner.textContent = `Unable to sync orders. ${error.message}`;
+        banner.hidden = false;
+    }
+}
+
+refreshOrders();
 </script>
 {% endblock %}

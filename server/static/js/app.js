@@ -2,6 +2,21 @@
 /* Restore native fetch — APM RUM agent patches fetch/XHR and can break API calls */
 const _fetch = window.__nativeFetch || window.fetch.bind(window);
 
+async function readCrmJson(response) {
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.error || data === null) {
+        const message = [data?.detail, data?.error].find(value => typeof value === 'string' && value.trim());
+        throw new Error(message || (response.ok ? 'Unexpected response format' : `HTTP ${response.status}`));
+    }
+    return data;
+}
+
+function crmText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]);
+}
+
 function _uuid() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
