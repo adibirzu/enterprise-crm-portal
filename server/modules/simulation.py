@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import text, select, func as sa_func
+from sqlalchemy import text, select, func as sa_func, literal_column
 
 from server.config import cfg
 from server.database import Customer, Order, OrderItem, Product, async_session_factory
@@ -252,24 +252,24 @@ _FAKE_CONTACTS = [
 _ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"]
 
 
-async def _random_customer_id() -> int | None:
-    """Pick a random existing customer ID from the database."""
-    async with async_session_factory() as session:
-        result = await session.execute(
-            text("SELECT id FROM customers ORDER BY DBMS_RANDOM.VALUE FETCH FIRST 1 ROWS ONLY")
-        )
-        row = result.first()
-        return row[0] if row else None
+def _random_order(session):
+    if session.bind.dialect.name == "oracle":
+        return literal_column("DBMS_RANDOM.VALUE")
+    return sa_func.random()
 
 
-async def _random_product() -> tuple[int, float] | None:
-    """Pick a random product (id, price) from the database."""
-    async with async_session_factory() as session:
-        result = await session.execute(
-            text("SELECT id, price FROM products ORDER BY DBMS_RANDOM.VALUE FETCH FIRST 1 ROWS ONLY")
-        )
-        row = result.first()
-        return (row[0], float(row[1])) if row else None
+async def _random_customer_id(session) -> int | None:
+    return await session.scalar(select(Customer.id).order_by(_random_order(session)).limit(1))
+
+
+async def _select_product(session, product_id=None) -> tuple[int, float] | None:
+    query = select(Product.id, Product.price)
+    if product_id is None:
+        query = query.order_by(_random_order(session)).limit(1)
+    else:
+        query = query.where(Product.id == product_id)
+    row = (await session.execute(query)).first()
+    return (row[0], float(row[1])) if row else None
 
 
 @router.post("/generate-orders")
@@ -290,13 +290,13 @@ async def generate_orders(request: Request):
 
         async with async_session_factory() as session:
             for _ in range(count):
-                cid = customer_id or await _random_customer_id()
+                cid = customer_id or await _random_customer_id(session)
                 if not cid:
                     return {"status": "error", "reason": "no customers in database"}
-                prod = await _random_product()
+                prod = await _select_product(session, product_id)
                 if not prod:
-                    return {"status": "error", "reason": "no products in database"}
-                pid, price = prod if not product_id else (product_id, prod[1])
+                    return {"status": "error", "reason": "product not found"}
+                pid, price = prod
                 # Non-security simulation randomness; no credentials or access decisions derive from it.
                 qty = random.randint(1, body.get("max_quantity", 5))  # noqa: S311
 
@@ -313,8 +313,8 @@ async def generate_orders(request: Request):
                 await session.execute(
                     text(
                         "INSERT INTO orders (customer_id, total, status, source_system, "
-                        "source_order_id, sync_status, backlog_status, correlation_id, created_at) "
-                        "VALUES (:cid, :total, :status, 'crm-simulation', :sid, 'local', 'current', :corr, SYSDATE)"
+                        "source_order_id, sync_status, backlog_status, correlation_id) "
+                        "VALUES (:cid, :total, :status, 'crm-simulation', :sid, 'local', 'current', :corr)"
                     ),
                     {"cid": cid, "total": order_total, "status": status, "sid": sid,
                      "corr": build_correlation_id("sim")},
@@ -364,8 +364,8 @@ async def generate_backlog(request: Request):
 
         async with async_session_factory() as session:
             for _ in range(count):
-                cid = await _random_customer_id()
-                prod = await _random_product()
+                cid = await _random_customer_id(session)
+                prod = await _select_product(session)
                 if not cid or not prod:
                     continue
                 pid, price = prod
@@ -416,25 +416,24 @@ async def high_value_order(request: Request):
     body = await _safe_json(request)
 
     with tracer.start_as_current_span("simulation.high_value_order") as span:
-        cid = body.get("customer_id") or await _random_customer_id()
-        if not cid:
-            return {"status": "error", "reason": "no customers in database"}
-        prod = await _random_product()
-        if not prod:
-            return {"status": "error", "reason": "no products in database"}
-        pid, _ = prod
-
-        # Non-security simulation randomness; no credentials or access decisions derive from it.
-        total = round(random.uniform(55000, 150000), 2)  # noqa: S311
-        sid = f"sim-hv-{uuid4().hex[:8]}"
-
         async with async_session_factory() as session:
+            cid = body.get("customer_id") or await _random_customer_id(session)
+            if not cid:
+                return {"status": "error", "reason": "no customers in database"}
+            prod = await _select_product(session)
+            if not prod:
+                return {"status": "error", "reason": "no products in database"}
+            pid, _ = prod
+            # Non-security simulation randomness; no credentials or access decisions derive from it.
+            total = round(random.uniform(55000, 150000), 2)  # noqa: S311
+            sid = f"sim-hv-{uuid4().hex[:8]}"
+
             await session.execute(
                 text(
                     "INSERT INTO orders (customer_id, total, status, source_system, "
-                    "source_order_id, sync_status, correlation_id, notes, created_at) "
+                    "source_order_id, sync_status, correlation_id, notes) "
                     "VALUES (:cid, :total, 'processing', 'crm-simulation', :sid, "
-                    "'local', :corr, 'HIGH VALUE - Simulation generated', SYSDATE)"
+                    "'local', :corr, 'HIGH VALUE - Simulation generated')"
                 ),
                 {"cid": cid, "total": total, "sid": sid,
                  "corr": build_correlation_id("sim-hv")},
@@ -480,8 +479,8 @@ async def add_random_customer(request: Request):
         async with async_session_factory() as session:
             await session.execute(
                 text(
-                    "INSERT INTO customers (name, email, company, industry, revenue, created_at) "
-                    "VALUES (:name, :email, :company, :industry, :revenue, SYSDATE)"
+                    "INSERT INTO customers (name, email, company, industry, revenue) "
+                    "VALUES (:name, :email, :company, :industry, :revenue)"
                 ),
                 {"name": contact, "email": email, "company": company,
                  "industry": industry, "revenue": revenue},
@@ -524,8 +523,8 @@ async def create_customer(req: CreateCustomerRequest, request: Request):
 
             await session.execute(
                 text(
-                    "INSERT INTO customers (name, email, company, industry, revenue, created_at) "
-                    "VALUES (:name, :email, :company, :industry, :revenue, SYSDATE)"
+                    "INSERT INTO customers (name, email, company, industry, revenue) "
+                    "VALUES (:name, :email, :company, :industry, :revenue)"
                 ),
                 {"name": req.contact_name, "email": req.email,
                  "company": req.company_name, "industry": req.industry,

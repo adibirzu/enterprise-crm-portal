@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 )
 def test_import_and_public_endpoints(settings, expected):
     script = '''
+import logging
+logging.basicConfig(level=logging.INFO)
 from fastapi.testclient import TestClient
 from server import database, main
 if expected == "unconfigured":
@@ -45,3 +47,5 @@ assert client.get("/api/products").status_code == 401
         cwd=ROOT, env=env, text=True, capture_output=True,
     )
     assert result.returncode == 0, result.stderr
+    if "ORACLE_DSN" in settings:
+        assert settings["ORACLE_DSN"] not in result.stderr, "Oracle connection alias was logged"

@@ -14,7 +14,7 @@ from server.modules import auth, integrations, observability_dashboard
 @pytest.fixture
 def sidebar_client(isolated_demo_client, monkeypatch, tmp_path):
     from server.middleware import session_gate
-    from server.modules import files
+    from server.modules import files, simulation
 
     storage = tmp_path / "uploads"
     storage.mkdir()
@@ -45,6 +45,8 @@ def sidebar_client(isolated_demo_client, monkeypatch, tmp_path):
         session.commit()
 
     class LocalSession:
+        bind = engine
+
         async def __aenter__(self):
             self.session = Session(engine, expire_on_commit=False)
             return self
@@ -78,6 +80,7 @@ def sidebar_client(isolated_demo_client, monkeypatch, tmp_path):
     monkeypatch.setattr(db, "async_session_factory", LocalSession)
     monkeypatch.setattr(order_sync, "async_session_factory", LocalSession)
     monkeypatch.setattr(observability_dashboard, "async_session_factory", LocalSession)
+    monkeypatch.setattr(simulation, "async_session_factory", LocalSession)
     monkeypatch.setattr(observability_dashboard, "HEALTH_CHECK_SQL", "SELECT 1")
     monkeypatch.setattr(integrations, "_configured_dependencies", lambda: [])
     monkeypatch.setattr(integrations, "cfg", replace(integrations.cfg, control_plane_url=""))
@@ -130,10 +133,10 @@ def test_file_list_upload_and_search(sidebar_client):
     upload = {"file": ("Checklist.txt", b"verify invoice", "text/plain")}
     response = client.post("/api/files", files=upload)
     assert response.status_code == 201
-    assert (storage / "Checklist.txt").read_bytes() == b"verify invoice"
     assert client.post("/api/files", files=upload).status_code == 409
     (storage / "directory").mkdir()
-    (storage / "link.txt").symlink_to(storage / "Checklist.txt")
+    (storage / "Legacy.txt").write_text("legacy local document")
+    (storage / "link.txt").symlink_to(storage / "Legacy.txt")
     listing = client.get("/api/files", params={"search": " CHECK "}).json()
     assert listing["total"] == 1
     entry, = listing["files"]
@@ -142,7 +145,7 @@ def test_file_list_upload_and_search(sidebar_client):
         "created_at": entry["created_at"],
     }
     assert datetime.fromisoformat(entry["created_at"]).utcoffset().total_seconds() == 0
-    assert client.get("/api/files").json() == listing
+    assert [item["filename"] for item in client.get("/api/files").json()["files"]] == ["Checklist.txt", "Legacy.txt"]
     assert client.get("/api/files", params={"search": "missing"}).json() == {"files": [], "total": 0}
 
 
@@ -167,6 +170,23 @@ def test_file_list_links_to_upload_form(sidebar_client):
     response = client.get("/files")
     assert re.search(r'<input[^>]+type="file"[^>]+name="file"', response.text)
     assert 'id="file-upload-status"' in response.text
+
+
+def test_files_follow_requests_across_replicas(sidebar_client, monkeypatch, tmp_path):
+    from server.modules import files
+
+    client, _, gate = sidebar_client
+    monkeypatch.setattr(gate, "cfg", replace(gate.cfg, isolated_demo_mode=False))
+    upload = {"file": ("Across replicas.txt", b"sample document", "text/plain")}
+    created = client.post("/api/files", files=upload)
+    assert created.status_code == 201
+
+    monkeypatch.setattr(files, "UPLOAD_DIR", str(tmp_path / "another-replica"))
+    assert client.get("/files").status_code == 200
+    assert client.get("/api/files", params={"search": "replicas"}).json() == {
+        "files": [created.json()], "total": 1,
+    }
+    assert client.post("/api/files", files=upload).status_code == 409
 
 
 def test_file_upload_accepts_document_extensions(sidebar_client):
@@ -232,6 +252,25 @@ def test_simulation_populates_both_selects(sidebar_client):
     selects = json.loads(result.stdout)
     assert "Sample customer" in selects["go-customer"]["innerHTML"]
     assert "Sample product" in selects["go-product"]["innerHTML"]
+
+
+@pytest.mark.parametrize(("action", "payload", "id_field"), [
+    ("generate-orders", {"count": 1, "max_quantity": 1}, "order_ids"),
+    ("generate-backlog", {"count": 1}, "order_ids"),
+    ("high-value-order", {}, "order_id"),
+    ("add-customer", {}, "customer_id"),
+    ("create-customer", {"company_name": "Sample", "contact_name": "Sample Contact",
+                         "email": "new@example.invalid"}, "customer_id"),
+])
+def test_simulation_can_create_records(sidebar_client, action, payload, id_field):
+    client, _, _ = sidebar_client
+    response = client.post(f"/api/simulate/{action}", json=payload)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "completed"
+    record_id = result[id_field][0] if id_field == "order_ids" else result[id_field]
+    endpoint = "customers" if id_field == "customer_id" else "orders"
+    assert client.get(f"/api/{endpoint}/{record_id}").status_code == 200
 
 
 def test_campaign_form_dates_round_trip(sidebar_client):
