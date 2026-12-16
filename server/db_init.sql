@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(200) UNIQUE NOT NULL,
     password_hash VARCHAR(300) NOT NULL,
     role VARCHAR(50) DEFAULT 'user',
-    is_active BOOLEAN DEFAULT true,
+    is_active INTEGER DEFAULT 1,
     last_login TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW()
 );
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS products (
     price FLOAT NOT NULL,
     stock INTEGER DEFAULT 0,
     category VARCHAR(100),
-    is_active BOOLEAN DEFAULT true,
+    is_active INTEGER DEFAULT 1,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS warehouses (
     address TEXT,
     capacity INTEGER DEFAULT 10000,
     current_stock INTEGER DEFAULT 0,
-    is_active BOOLEAN DEFAULT true,
+    is_active INTEGER DEFAULT 1,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -286,13 +286,14 @@ INSERT INTO support_tickets (customer_id, subject, description, priority, status
 ON CONFLICT DO NOTHING;
 
 -- Campaigns
-INSERT INTO campaigns (name, campaign_type, status, budget, spent, target_audience, start_date, end_date, created_by) VALUES
-    ('Q1 Product Launch', 'email', 'completed', 50000, 48500, 'Enterprise customers', '2024-01-01', '2024-03-31', 1),
-    ('Summer Sale 2024', 'social', 'active', 30000, 12000, 'SMB segment', '2024-06-01', '2024-08-31', 1),
-    ('Security Webinar Series', 'email', 'active', 15000, 8200, 'CISOs and security teams', '2024-04-01', '2024-12-31', 3),
-    ('Cloud Migration Guide', 'ppc', 'paused', 25000, 18900, 'IT decision makers', '2024-03-01', '2024-06-30', 1),
-    ('Partner Referral Program', 'referral', 'active', 100000, 35000, 'Channel partners', '2024-01-01', '2024-12-31', 3),
-    ('APAC Market Entry', 'social', 'draft', 75000, 0, 'APAC enterprise segment', '2024-09-01', '2025-03-31', 1)
+-- The application creates the first CRM user after this script runs.
+INSERT INTO campaigns (name, campaign_type, status, budget, spent, target_audience, start_date, end_date) VALUES
+    ('Q1 Product Launch', 'email', 'completed', 50000, 48500, 'Enterprise customers', '2024-01-01', '2024-03-31'),
+    ('Summer Sale 2024', 'social', 'active', 30000, 12000, 'SMB segment', '2024-06-01', '2024-08-31'),
+    ('Security Webinar Series', 'email', 'active', 15000, 8200, 'CISOs and security teams', '2024-04-01', '2024-12-31'),
+    ('Cloud Migration Guide', 'ppc', 'paused', 25000, 18900, 'IT decision makers', '2024-03-01', '2024-06-30'),
+    ('Partner Referral Program', 'referral', 'active', 100000, 35000, 'Channel partners', '2024-01-01', '2024-12-31'),
+    ('APAC Market Entry', 'social', 'draft', 75000, 0, 'APAC enterprise segment', '2024-09-01', '2025-03-31')
 ON CONFLICT DO NOTHING;
 
 -- Leads
@@ -323,13 +324,13 @@ ON CONFLICT DO NOTHING;
 
 -- Warehouses
 INSERT INTO warehouses (name, region, address, capacity, current_stock, is_active) VALUES
-    ('US East Hub', 'us-east-1', '100 Fulfillment Way, Virginia', 50000, 32000, true),
-    ('US West Hub', 'us-west-2', '200 Distribution Ave, Oregon', 35000, 18500, true),
-    ('EU Central Hub', 'eu-central-1', '50 Logistics Str., Frankfurt', 40000, 27000, true),
-    ('APAC Hub', 'ap-southeast-1', '88 Warehouse Rd, Singapore', 25000, 12000, true),
-    ('APAC Northeast', 'ap-northeast-1', '1-2-3 Logistics, Tokyo', 20000, 8500, true),
-    ('South America', 'sa-east-1', 'Rua Logistica 100, São Paulo', 15000, 5200, true),
-    ('Middle East', 'me-south-1', 'Industrial City, Bahrain', 10000, 3200, false)
+    ('US East Hub', 'us-east-1', '100 Fulfillment Way, Virginia', 50000, 32000, 1),
+    ('US West Hub', 'us-west-2', '200 Distribution Ave, Oregon', 35000, 18500, 1),
+    ('EU Central Hub', 'eu-central-1', '50 Logistics Str., Frankfurt', 40000, 27000, 1),
+    ('APAC Hub', 'ap-southeast-1', '88 Warehouse Rd, Singapore', 25000, 12000, 1),
+    ('APAC Northeast', 'ap-northeast-1', '1-2-3 Logistics, Tokyo', 20000, 8500, 1),
+    ('South America', 'sa-east-1', 'Rua Logistica 100, São Paulo', 15000, 5200, 1),
+    ('Middle East', 'me-south-1', 'Industrial City, Bahrain', 10000, 3200, 0)
 ON CONFLICT DO NOTHING;
 
 -- Page Views (seed some demo data for analytics)

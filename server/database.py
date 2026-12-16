@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 from sqlalchemy import (
-    Column, Integer, String, Text, Float, DateTime, ForeignKey,
+    Column, Integer, String, Text, Float, DateTime, ForeignKey, LargeBinary,
     UniqueConstraint, Identity, create_engine, inspect, text,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
@@ -76,7 +76,7 @@ if _database_configured:
         if cfg.use_postgres:
             logger.info("Using PostgreSQL backend for local/standalone workflow")
         else:
-            logger.info("Using Oracle ATP backend (DSN: %s)", cfg.oracle_dsn)
+            logger.info("Using Oracle ATP backend")
     except ModuleNotFoundError as exc:
         engine = None
         sync_engine = None
@@ -125,6 +125,15 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 class Base(DeclarativeBase):
     pass
+
+
+class StoredDocument(Base):
+    __tablename__ = "crm_documents"
+    filename = Column(String(255), primary_key=True)
+    size = Column(Integer, nullable=False)
+    content_type = Column(String(255), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    content = Column(LargeBinary, nullable=False)
 
 
 class Customer(Base):

@@ -7,7 +7,7 @@ import logging
 import secrets
 
 from passlib.hash import bcrypt
-from sqlalchemy import inspect, select, text, update
+from sqlalchemy import Boolean, inspect, select, text, update
 
 from server.config import cfg
 from server.database import (
@@ -54,6 +54,7 @@ async def bootstrap_database() -> None:
     """Create tables and seed a compact demo dataset."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_postgres_active_flags)
         await conn.run_sync(_ensure_order_columns)
         await conn.run_sync(_ensure_product_columns)
         await conn.run_sync(_ensure_catalog_schema)
@@ -106,6 +107,12 @@ async def bootstrap_database() -> None:
         await session.flush()
 
         demo_shops = await _ensure_demo_shops(session)
+        if (
+            await session.scalar(select(Customer.id).limit(1)) is not None
+            or await session.scalar(select(Product.id).limit(1)) is not None
+        ):
+            await session.commit()
+            return
         primary_shop = next((shop for shop in demo_shops if shop.slug == "primary-store"), demo_shops[0])
 
         customers = [
@@ -235,6 +242,23 @@ async def bootstrap_database() -> None:
             )
         )
         await session.commit()
+
+
+def _ensure_postgres_active_flags(sync_conn) -> None:
+    """Keep databases initialized by older Compose images compatible with CRM models."""
+    if sync_conn.dialect.name != "postgresql":
+        return
+
+    inspector = inspect(sync_conn)
+    for table in ("users", "products", "warehouses"):
+        columns = inspector.get_columns(table)
+        flag = next(col for col in columns if col["name"] == "is_active")
+        if isinstance(flag["type"], Boolean):
+            sync_conn.execute(text(
+                f"ALTER TABLE {table} ALTER COLUMN is_active DROP DEFAULT, "
+                "ALTER COLUMN is_active TYPE INTEGER USING CAST(is_active AS INTEGER), "
+                "ALTER COLUMN is_active SET DEFAULT 1"
+            ))
 
 
 def _ensure_order_columns(sync_conn) -> None:

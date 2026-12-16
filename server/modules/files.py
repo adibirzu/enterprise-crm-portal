@@ -17,7 +17,10 @@ import tempfile
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import FileResponse, JSONResponse
 import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from server.database import StoredDocument, get_db
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import log_security_event, push_log
@@ -31,38 +34,54 @@ DOCUMENT_EXTENSIONS = {".csv", ".docx", ".json", ".pdf", ".txt", ".xlsx"}
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 
-def _file_metadata(filename: str, info: os.stat_result) -> dict:
-    created = getattr(info, "st_birthtime", info.st_mtime)
+def _file_metadata(filename: str, size: int, content_type: str, created_at: datetime) -> dict:
     return {
         "filename": filename,
-        "size": info.st_size,
-        "type": guess_type(filename)[0] or "application/octet-stream",
-        "created_at": datetime.fromtimestamp(created, tz=timezone.utc).isoformat(),
+        "size": size,
+        "type": content_type,
+        "created_at": created_at.replace(tzinfo=timezone.utc).isoformat(),
     }
 
 
-@router.get("")
-def list_files(search: str = Query(default="", max_length=255)):
-    """Return metadata for local files in the CRM workspace."""
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    term = search.strip().casefold()
-    files = []
+def _demo_file_metadata():
     with os.scandir(UPLOAD_DIR) as entries:
         for entry in entries:
-            if entry.name.startswith(".") or term not in entry.name.casefold():
+            if entry.name.startswith("."):
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
                 continue
             if stat.S_ISREG(info.st_mode):
-                files.append(_file_metadata(entry.name, info))
+                yield _file_metadata(
+                    entry.name,
+                    info.st_size,
+                    guess_type(entry.name)[0] or "application/octet-stream",
+                    datetime.fromtimestamp(getattr(info, "st_birthtime", info.st_mtime), tz=timezone.utc),
+                )
+
+
+@router.get("")
+async def list_files(request: Request, search: str = Query(default="", max_length=255)):
+    """Return document metadata without reading the uploaded content."""
+    async with get_db() as session:
+        rows = await session.execute(select(
+            StoredDocument.filename, StoredDocument.size, StoredDocument.content_type, StoredDocument.created_at,
+        ))
+        documents = {row.filename: _file_metadata(*row) for row in rows}
+
+    if request.state.isolated_demo_mode and Path(UPLOAD_DIR).is_dir():
+        for item in _demo_file_metadata():
+            documents.setdefault(item["filename"], item)
+
+    term = search.strip().casefold()
+    files = [item for name, item in documents.items() if term in name.casefold()]
     files.sort(key=lambda item: (item["filename"].casefold(), item["filename"]))
     return {"files": files, "total": len(files)}
 
 
 @router.post("", status_code=201)
-def create_file(file: UploadFile = File(...)):
+async def create_file(file: UploadFile = File(...)):
     """Save a document and publish its metadata once the write completes."""
     filename = file.filename or ""
     if (
@@ -76,23 +95,27 @@ def create_file(file: UploadFile = File(...)):
     if file.size is not None and file.size > MAX_DOCUMENT_BYTES:
         raise HTTPException(413, "Files must be 10 MiB or smaller.")
 
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    destination = Path(UPLOAD_DIR) / filename
-    with tempfile.NamedTemporaryFile(dir=UPLOAD_DIR, prefix=".upload-") as pending:
-        size = 0
-        while chunk := file.file.read(64 * 1024):
-            size += len(chunk)
-            if size > MAX_DOCUMENT_BYTES:
-                raise HTTPException(413, "Files must be 10 MiB or smaller.")
-            pending.write(chunk)
-        pending.flush()
-        try:
-            os.link(pending.name, destination)
-        except FileExistsError as exc:
+    content = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if len(content) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(413, "Files must be 10 MiB or smaller.")
+
+    content_type = guess_type(filename)[0] or "application/octet-stream"
+    created_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        async with get_db() as session:
+            session.add(StoredDocument(
+                filename=filename, size=len(content), content_type=content_type,
+                created_at=created_at, content=content,
+            ))
+    except IntegrityError as exc:
+        async with get_db() as session:
+            existing = await session.scalar(select(StoredDocument.filename).where(StoredDocument.filename == filename))
+        if existing is not None:
             raise HTTPException(409, "A file with this name already exists.") from exc
-        metadata = _file_metadata(filename, os.fstat(pending.fileno()))
-    business_metrics.record_file_upload(content_type=metadata["type"])
-    return metadata
+        raise
+
+    business_metrics.record_file_upload(content_type=content_type)
+    return _file_metadata(filename, len(content), content_type, created_at)
 
 
 @router.post("/upload")
