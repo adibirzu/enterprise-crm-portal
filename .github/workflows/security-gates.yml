@@ -74,7 +74,7 @@ jobs:
           terraform_version: "1.7.5"
       - name: terraform fmt
         run: terraform -chdir=deploy/terraform fmt -check -recursive
-      - uses: terraform-linters/setup-tflint@v4
+      - uses: terraform-linters/setup-tflint@v6
       - run: tflint --init
       - run: tflint --chdir=deploy/terraform --recursive
 
