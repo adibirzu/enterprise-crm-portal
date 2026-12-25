@@ -278,9 +278,44 @@ kubectl apply -f "$release_manifest"
 ```
 
 Both workloads run as UID and GID 10001, with a read-only root filesystem and a
-256 MiB pod-local `/tmp` for temporary files, including transient uploads.
+256 MiB pod-local `/tmp` for temporary files. See the [Files and secrets deployment
+contract](#files-and-secrets-deployment-contract) for shared storage and secret
+provisioning.
 The release check exercises both variants with a synthetic digest and scans
 the rendered YAML for HIGH and CRITICAL configuration findings.
+
+### Files and secrets deployment contract
+
+PR #39 introduced the signed-in Files API and browser page. PR #40 moved new
+uploads into `crm_documents` in the configured CRM database. Point all
+replicas at the same database and schema. Confirm the table and unique
+filename constraint exist and the application can list and insert documents.
+The API rejects duplicates with HTTP 409 and caps uploads at 10 MiB. Listing
+returns metadata without loading document bodies.
+
+Uploads from the older replica-local directory have no automatic migration.
+Isolated demo fixtures can appear only on the replica that owns them. Before
+an approved rollout, check the schema and upload a synthetic document through
+one replica. Verify the list entry and duplicate rejection through a second
+replica. Verify stored bytes through an authorized database check. Include the
+document table in the deployment's backup and restore checks.
+
+Both OKE variants require the Kubernetes Secret `crm-portal-secrets` in the
+workload namespace. In an OCI-DEMO deployment using OCI Vault and External
+Secrets Operator (ESO), the platform owner configures the approved Vault and
+scoped secret store. A namespace-scoped `ExternalSecret` maps Vault entries
+onto the existing Secret name and keys. Bind the store to the approved OCI
+identity and namespace before rollout. Verify the `ExternalSecret` is Ready
+and check the target Secret's key names without reading its values. Configure
+rotation and the workload restart needed to reload environment variables.
+These workload manifests consume the Secret. ESO, its authentication, the
+store, and the Vault mappings are platform prerequisites.
+
+Keep values out of Git, image builds, rendered manifest artifacts, and logs.
+Follow the [standalone ATP wallet procedure](#standalone-oke-deployment-with-an-atp-wallet)
+for the separate read-only wallet mount. Local render and smoke checks leave
+live Vault materialization and consolidated Autonomous Database verification
+open.
 
 ### Standalone OKE deployment with an ATP wallet
 

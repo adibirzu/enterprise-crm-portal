@@ -43,8 +43,11 @@ to its generic variable above), and finally the `cp` host under `DNS_DOMAIN`.
 
 ## Security checklist
 
-- Keep secrets in `deploy/credentials.env`, OCI Vault mounts, Kubernetes
-  secrets, or `*_FILE` paths. Do not commit populated env files.
+- For OKE managed through OCI-DEMO, provision Vault values through a scoped
+  External Secrets Operator `ExternalSecret` targeting `crm-portal-secrets`.
+  For local use, keep credentials in gitignored `deploy/credentials.env` or
+  private `*_FILE` paths. See the [Files and secrets deployment
+  contract](README.md#files-and-secrets-deployment-contract).
 - Do not expose internal `.cluster.local` or `.svc.cluster.local` hostnames in
   HTML, API responses, docs, or frontend config.
 - Do not ship default credentials in tracked files. Bootstrap admin access
@@ -58,7 +61,9 @@ to its generic variable above), and finally the `cp` host under `DNS_DOMAIN`.
 1. Populate `.env` from `.env.example`.
 2. Populate `deploy/credentials.env` from `deploy/credentials.template`.
 3. Run the app locally or in your target cluster.
-4. Verify `/health`, `/ready`, CRM data pages, and catalog sync.
+4. Verify `/health`, `/ready`, CRM data pages, and catalog sync. In a
+   multi-replica deployment, verify an upload through one replica is visible
+   through another and that duplicate filenames return HTTP 409.
 5. Run targeted tests plus a tracked-file grep for live domains, private
    hostnames, and secret-looking values before pushing.
 

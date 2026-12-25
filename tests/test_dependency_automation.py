@@ -31,3 +31,22 @@ def test_security_gates_run_for_all_dependency_pull_requests():
     for command in ('pytest', 'ruff', 'bandit', 'pip-audit'):
         assert command in commands
     assert any('gitleaks/gitleaks-action@' in step.get('uses', '') for job in jobs.values() for step in job['steps'])
+
+
+def test_security_gates_provision_test_renderers_and_enforce_semgrep_findings():
+    jobs = load_yaml(ROOT / '.github/workflows/security-gates.yml')['jobs']
+    unit_steps = jobs['unit-tests']['steps']
+    assert any('pytest-asyncio' in step.get('run', '') for step in unit_steps)
+    for name in ('unit-tests', 'container-scan'):
+        assert any(
+            step.get('uses', '').startswith('azure/setup-kubectl@')
+            for step in jobs[name]['steps']
+        )
+
+    semgrep = next(
+        step['run'].split()
+        for step in jobs['python-sast']['steps']
+        if step.get('name') == 'Semgrep OWASP'
+    )
+    assert semgrep[:2] == ['semgrep', 'scan']
+    assert {'--error', 'p/owasp-top-ten', 'p/python', 'p/fastapi'} <= set(semgrep)

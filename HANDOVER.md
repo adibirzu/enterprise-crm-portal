@@ -29,3 +29,62 @@
 - Standalone Compose initializes integer activity flags. Startup converts the older PostgreSQL Boolean flags while preserving the stored values and skips bulk seeding when the database already contains customer or catalog records. The SQL seed creates campaigns without referring to users the application has yet to create.
 - Simulation uses the database dialect for random selection and the schema defaults for creation timestamps. Oracle startup no longer logs its configured connection identifier. No new environment variables are required.
 - A disposable PostgreSQL 15 instance passed authenticated checks for the 16 destinations against both a fresh Compose schema and an older partially initialized schema. Both checks exercised file upload and byte read-back, as well as five Simulation record-creation actions. Headless Chrome checked the 16 destinations and Files interactions at desktop and mobile widths. Consolidated Autonomous Database, live Vault injection, and OCI APM/RUM ingestion still require provider verification.
+
+## 2026-12-25 OCD-840 C27 CI repair and continuation
+
+- **Code-backed.** PR #39 added Files listing and upload. PR #40 moved new
+  uploads into `crm_documents`. Every replica must share the same CRM database
+  and schema. Confirm the unique filename constraint, metadata-only listing,
+  and 10 MiB upload cap. Legacy replica-local files require an explicit
+  migration decision. See the [Files and secrets deployment
+  contract](README.md#files-and-secrets-deployment-contract).
+- **Configured.** The OKE manifests consume `crm-portal-secrets`. The OCI-DEMO
+  Vault and External Secrets Operator path needs a scoped `ExternalSecret`
+  that populates that Secret in the workload namespace. Verify readiness and
+  expected key names. Keep values in Vault and the private runtime binding.
+- **Provider verified (historical GitHub run).** Run `49882714685` at base
+  `2611b357d7930a781400261df74ae6a92f9324fd` failed unit tests, Semgrep, and
+  Terraform lint. The container job failed during Trivy action resolution.
+- **Locally verified.** The full Python suite passed 341 tests. Bandit, Ruff
+  security rules, and the same three Semgrep rule packs passed. Terraform lint
+  records a skip for this Terraform-free tree. A disposable nested module
+  exercised Terraform formatting and validation and TFLint, including failing
+  fixture cases. The Terraform for shared infrastructure is owned upstream.
+- **Code-backed.** Isolated demo reporting executes three registered read-only
+  count queries for customers, orders, and reports. The import endpoint accepts
+  base64-encoded JSON objects. Invoice templates and export previews use
+  literal text. Demo key generation is random. Bound queries and rejection
+  events retain telemetry without the prior execution paths. Update exercises
+  that expected the old SQL, deserialization, template, or key behavior.
+- **Unverified.** Hosted checks on the fix, live shared Files read-back on
+  consolidated Autonomous Database, live ESO materialization, OCI APM/RUM,
+  and release acceptance.
+
+### PR dispositions
+
+The W1-B proposals are recorded against a fresh GitHub snapshot. All eight
+open dependency PRs currently report failed unit, SAST, Terraform, and
+container jobs.
+
+| PRs | Disposition |
+| --- | --- |
+| #37 | Hold the grouped Python upgrades. Review the resolved versions and overlap with #30 and #31, then run the full suite and the audit. |
+| #31, #30 | Hold for Alembic migration and Oracle driver tests against an authorized disposable database. |
+| #22, #21, #20, #18 | W1-B candidates for a workflow-only batch. Rebase, verify pinned action revisions and runner compatibility, and rerun hosted checks before any approved merge. |
+| #19 | Reconcile with this branch's pinned Trivy v0.36.0 action. Close as superseded only after the replacement lands and an owner approves. |
+| #28, #32, #34–#36 | Merged. |
+| #23–#27, #29, #33 | Closed unmerged. |
+
+### NASA 60-second cold start
+
+1. Run `git status --short --branch` and `git log --oneline origin/main..HEAD`.
+   The local repair branch is `fix/OCD-840-crm-ci-sast-tflint-and-handover`.
+2. Run `gh-axi run view 49882714685 --log-failed` for the base failure and
+   `gh-axi pr list --state open` for fresh triage. Read
+   [Local CI gate](docs/local-ci-gate.md) for tool and rule-pack setup.
+3. With the documented tools and dependencies, run `python3.12 -m pytest -q`,
+   `ruff check --select S server`, and
+   `gitleaks git --redact --log-opts='origin/main..HEAD' .`.
+4. Before proposing a PR, obtain cross-family review and authorization to
+   publish. Before an approved deployment, verify the Vault binding and run
+   the authenticated multi-replica Files and OCI telemetry checks.

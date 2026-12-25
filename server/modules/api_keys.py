@@ -1,13 +1,12 @@
 """API key management module — OWASP A02: Cryptographic Failures.
 
 Vulnerabilities:
-- Weak API key generation (predictable)
 - API keys stored in plaintext
 - No key rotation mechanism
 - Key enumeration via timing attack
 """
 
-import hashlib
+import secrets
 import time
 
 from fastapi import APIRouter, Request
@@ -27,7 +26,7 @@ _api_keys: dict[str, dict] = {}
 
 @router.post("/generate")
 async def generate_api_key(request: Request):
-    """Generate API key — VULN: predictable key generation."""
+    """Generate a random key for the isolated demo."""
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
     body = await request.json()
@@ -35,14 +34,11 @@ async def generate_api_key(request: Request):
     with tracer.start_as_current_span("api_keys.generate") as span:
         username = body.get("username", "anonymous")
 
-        # VULN: Predictable key generation based on timestamp + username
-        key_seed = f"{username}{int(time.time())}"
-        # Deliberate predictable-key demo for attack telemetry, not a production credential service.
-        api_key = hashlib.md5(key_seed.encode()).hexdigest()  # noqa: S324  # nosec B324
+        api_key = secrets.token_hex(16)
 
         with security_span("sensitive_data", severity="medium",
                          source_ip=client_ip, username=username,
-                         payload="weak api key generation"):
+                         payload="demo api key generation"):
             pass
 
         _api_keys[api_key] = {

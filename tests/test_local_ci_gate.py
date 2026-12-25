@@ -127,11 +127,6 @@ def test_list_exposes_all_required_gate_checks_without_failure_masking() -> None
     assert jobs["node-audit"]["workflow"] == "security-gates.yml:node-audit"
     assert jobs["node-audit"]["available"] is False
     assert "lockfile" in online_jobs["node-audit"]["reason"]
-    assert jobs["terraform-lint"]["commands"] == [
-        ["terraform", "-chdir=deploy/terraform", "fmt", "-check", "-recursive"],
-        ["tflint", "--init"],
-        ["tflint", "--chdir=deploy/terraform", "--recursive"],
-    ]
     semgrep = next(cmd for cmd in jobs["python-sast"]["commands"] if cmd[0] == "semgrep")
     assert {Path(arg).name for arg in semgrep if arg.startswith(".gate/")} == {
         "owasp-top-ten.yml", "python.yml", "fastapi.yml"
@@ -148,6 +143,50 @@ def test_list_exposes_all_required_gate_checks_without_failure_masking() -> None
         and cmd[-1] == "."
         for cmd in jobs["container-scan"]["commands"]
     )
+
+
+@pytest.mark.parametrize("filename", ["infra/main.tf", "infra/main.tf.json"])
+def test_terraform_gate_skips_empty_repo_and_runs_for_nested_sources(
+    tmp_path: Path, monkeypatch, filename: str
+) -> None:
+    module = load_gate_module()
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setattr(module, "ROOT", repo)
+    receipt = tmp_path / "terraform-receipt.json"
+    args = ["--job", "terraform-lint", "--receipt", str(receipt)]
+    calls = []
+
+    def failing_lint(commands, output, *, network_policy):
+        calls.append((commands, network_policy))
+        return [
+            {"command": command, "exit_code": int(index == 2), "log": f"{index}.log"}
+            for index, command in enumerate(commands)
+        ]
+
+    monkeypatch.setattr(module, "run_commands", failing_lint)
+    assert module.main(args) == 0
+    skipped = json.loads(receipt.read_text())["jobs"]["terraform-lint"]
+    assert skipped["status"] == "skipped"
+    assert "Terraform files" in skipped["reason"]
+    assert skipped["commands"] == []
+    assert not calls
+
+    source = repo / filename
+    source.parent.mkdir()
+    source.write_text("{}\n")
+    assert module.main(args) == 1
+    assert calls == [
+        (
+            (
+                ["terraform", "fmt", "-check", "-recursive"],
+                ["tflint", "--init"],
+                ["tflint", "--recursive"],
+            ),
+            "deny",
+        )
+    ]
+    assert json.loads(receipt.read_text())["jobs"]["terraform-lint"]["status"] == "failed"
 
 
 def test_unknown_job_exits_nonzero_without_writing_receipt(tmp_path: Path) -> None:
@@ -218,12 +257,16 @@ def test_allow_online_enforces_outbound_only_sandbox_and_keeps_offline_jobs_deni
     assert bind_results[0]["exit_code"] in (1, 71)
     assert not bound_marker.exists()
 
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(module, "ROOT", repo)
+    audit = _write_executable(repo / ".gate" / "venv" / "bin" / "pip-audit", "#!/bin/sh\nexit 0\n")
     captured_argvs: list[list[str]] = []
     real_run = subprocess.run
 
     def spy_run(argv, *args, **kwargs):
         captured_argvs.append([str(part) for part in argv])
-        if any(str(part).endswith("pip-audit") for part in argv):
+        if argv[3] == str(audit):
             return subprocess.CompletedProcess(argv, 0)
         return real_run(argv, *args, **kwargs)
 

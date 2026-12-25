@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ".gate/local-ci"
 SANDBOX_DENY_NET = "(version 1) (allow default) (deny network*)"
 ONLINE_NETWORK_LABEL = "outbound-permitted (inbound/bind denied)"
+TERRAFORM_PATTERNS = ("*.tf", "*.tf.json", "*.tfvars", "*.tfvars.json")
 UNAVAILABLE_OFFLINE_AUDIT_REASON = (
     "pip-audit and npm audit require live advisory registries. Pass --allow-online."
 )
@@ -132,9 +133,9 @@ JOBS: dict[str, JobSpec] = {
     ),
     "terraform-lint": JobSpec(
         commands=(
-            ["terraform", "-chdir=deploy/terraform", "fmt", "-check", "-recursive"],
+            ["terraform", "fmt", "-check", "-recursive"],
             ["tflint", "--init"],
-            ["tflint", "--chdir=deploy/terraform", "--recursive"],
+            ["tflint", "--recursive"],
         ),
         workflow="security-gates.yml:terraform-lint",
     ),
@@ -406,17 +407,29 @@ def run_commands(
 
 def _effective_job_state(
     name: str, spec: JobSpec, *, allow_online: bool
-) -> tuple[bool, str, str | None, str]:
+) -> tuple[str, str, str | None, str]:
     if name == "node-audit" and (
         not (ROOT / "package.json").is_file()
         or not any((ROOT / lockfile).is_file() for lockfile in ("package-lock.json", "npm-shrinkwrap.json"))
     ):
-        return False, "deny", "Missing package.json or npm lockfile.", "deny"
+        return "unavailable", "deny", "Missing package.json or npm lockfile.", "deny"
+    if name == "terraform-lint":
+        try:
+            sources = subprocess.check_output(
+                ["git", "ls-files", "--cached", "--others", "--exclude-standard",
+                 "--", *TERRAFORM_PATTERNS],
+                cwd=ROOT,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return "unavailable", "deny", "Could not enumerate Terraform files.", "deny"
+        if not sources:
+            return "skipped", "deny", "The repository has no Terraform files.", "deny"
     if spec.requires_online:
         if not allow_online:
-            return False, "deny", UNAVAILABLE_OFFLINE_AUDIT_REASON, "deny"
-        return True, ONLINE_NETWORK_LABEL, None, "outbound-permitted"
-    return True, "deny", None, "deny"
+            return "unavailable", "deny", UNAVAILABLE_OFFLINE_AUDIT_REASON, "deny"
+        return "ready", ONLINE_NETWORK_LABEL, None, "outbound-permitted"
+    return "ready", "deny", None, "deny"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -437,12 +450,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list:
         listing: dict[str, dict[str, object]] = {}
         for name, spec in JOBS.items():
-            available, network_label, reason, _ = _effective_job_state(
+            state, network_label, reason, _ = _effective_job_state(
                 name, spec, allow_online=args.allow_online
             )
             listing[name] = {
                 "commands": [list(cmd) for cmd in spec.commands],
-                "available": available,
+                "available": state == "ready",
                 "network": network_label,
                 "workflow": spec.workflow,
                 "reason": reason,
@@ -457,12 +470,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     selected_jobs = args.job or list(JOBS)
     for job_name in selected_jobs:
         spec = JOBS[job_name]
-        available, network_label, reason, network_policy = _effective_job_state(
+        state, network_label, reason, network_policy = _effective_job_state(
             job_name, spec, allow_online=args.allow_online
         )
-        if not available:
+        if state != "ready":
             record: dict[str, object] = {
-                "status": "unavailable",
+                "status": state,
                 "network": network_label,
                 "workflow": spec.workflow,
                 "reason": reason,
@@ -494,7 +507,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         detail = f" ({record['reason']})" if "reason" in record else ""
         print(f"{job_name}: {record['status']}{detail}", flush=True)
 
-    success = all(record["status"] == "passed" for record in records.values())
+    success = all(record["status"] in {"passed", "skipped"} for record in records.values())
     receipt = {
         "schema": "enterprise-crm-portal.local-ci/v1",
         "status": "passed" if success else "failed",

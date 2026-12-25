@@ -53,7 +53,13 @@ def test_handler_errors_are_redacted(isolated_demo_client, monkeypatch, path, pa
 
     monkeypatch.setattr(reports, "get_db", broken_db)
     client = TestClient(isolated_demo_client.app, raise_server_exceptions=False)
-    response = client.post(path, content=payload) if payload else client.post(path, json={"query": "SELECT 1", "url": "example"})
+    if path == "/api/reports/execute":
+        response = client.post(path, json={"query": "SELECT COUNT(*) AS total FROM orders"})
+        assert response.status_code == 500
+    elif payload:
+        response = client.post(path, content=payload)
+    else:
+        response = client.post(path, json={"url": "example"})
     assert response.status_code >= 400
     assert "private diagnostic" not in response.text
     assert "Traceback" not in response.text

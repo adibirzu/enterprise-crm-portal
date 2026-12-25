@@ -1,19 +1,18 @@
 """Customer management module — OWASP A03: Injection + A01: Broken Access Control.
 
 Vulnerabilities:
-- SQL Injection in search endpoint
 - IDOR (Insecure Direct Object Reference) in customer detail
 - XSS (Stored) in customer notes
 - No authorization checks on customer data
 """
 
-from fastapi import APIRouter, Request, Query
-from sqlalchemy import text
+from fastapi import APIRouter, HTTPException, Request, Query
+from sqlalchemy import or_, select, text, update
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import log_security_event, push_log
-from server.database import get_db
+from server.database import Customer, get_db
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 tracer_fn = get_tracer
@@ -27,7 +26,7 @@ async def list_customers(
     limit: int = Query(default=100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(default=0, ge=0, description="Rows to skip"),
 ):
-    """List customers — VULN: SQL injection in search and sort_by parameters."""
+    """List customers with a validated sort field and bound search."""
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
 
@@ -35,8 +34,11 @@ async def list_customers(
         span.set_attribute("customers.search_query", search)
         span.set_attribute("customers.sort_by", sort_by)
 
+        columns = Customer.__table__.c
+        if sort_by not in columns:
+            raise HTTPException(status_code=400, detail="Invalid customer sort field")
+        query = select(Customer.__table__).order_by(columns[sort_by]).offset(offset).limit(limit)
         async with get_db() as db:
-            # VULN: SQL Injection — search parameter directly interpolated
             with tracer.start_as_current_span("db.query.customers_search") as db_span:
                 if search:
                     # Detect SQLi patterns for security logging
@@ -48,16 +50,11 @@ async def list_customers(
                                 f"SQL injection attempt in customer search",
                                 source_ip=client_ip, payload=search)
 
-                    # VULN: Direct string interpolation in SQL
-                    # Deliberate SQL injection demo; preserve the vulnerable request path for telemetry.
-                    query = f"SELECT * FROM customers WHERE name LIKE '%{search}%' OR email LIKE '%{search}%' ORDER BY {sort_by}"  # noqa: S608
-                else:
-                    # Deliberate SQL injection demo; preserve the vulnerable request path for telemetry.
-                    query = f"SELECT * FROM customers ORDER BY {sort_by}"  # noqa: S608
+                    pattern = f"%{search}%"
+                    query = query.where(or_(columns.name.like(pattern), columns.email.like(pattern)))
 
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                db_span.set_attribute("db.statement", query[:200])
-                result = await db.execute(text(query))
+                db_span.set_attribute("db.statement", str(query)[:200])
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         customers = [dict(r._mapping) for r in rows]
@@ -137,7 +134,7 @@ async def create_customer(request: Request):
 
 @router.put("/{customer_id}")
 async def update_customer(customer_id: int, request: Request):
-    """Update customer — VULN: SQL injection in update query."""
+    """Update editable customer fields."""
     tracer = tracer_fn()
     body = await request.json()
 
@@ -146,14 +143,13 @@ async def update_customer(customer_id: int, request: Request):
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.customer_update"):
-                # Build dynamic SET clause — VULN: string interpolation
-                set_parts = []
-                for field in ("name", "email", "phone", "company", "industry", "revenue", "notes"):
-                    if field in body:
-                        set_parts.append(f"{field} = '{body[field]}'")  # VULN: SQLi
-                if set_parts:
-                    # Deliberate SQL injection demo; preserve the vulnerable request path for telemetry.
-                    query = f"UPDATE customers SET {', '.join(set_parts)} WHERE id = {customer_id}"  # noqa: S608
-                    await db.execute(text(query))
+                values = {
+                    field: body[field]
+                    for field in ("name", "email", "phone", "company", "industry", "revenue", "notes")
+                    if field in body
+                }
+                if values:
+                    table = Customer.__table__
+                    await db.execute(update(table).where(table.c.id == customer_id).values(values))
 
         return {"status": "updated", "customer_id": customer_id}

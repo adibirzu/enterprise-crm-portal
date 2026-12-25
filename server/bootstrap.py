@@ -7,7 +7,7 @@ import logging
 import secrets
 
 from passlib.hash import bcrypt
-from sqlalchemy import Boolean, inspect, select, text, update
+from sqlalchemy import Boolean, DDL, inspect, select, text, update
 
 from server.config import cfg
 from server.database import (
@@ -254,7 +254,7 @@ def _ensure_postgres_active_flags(sync_conn) -> None:
         columns = inspector.get_columns(table)
         flag = next(col for col in columns if col["name"] == "is_active")
         if isinstance(flag["type"], Boolean):
-            sync_conn.execute(text(
+            sync_conn.execute(DDL(
                 f"ALTER TABLE {table} ALTER COLUMN is_active DROP DEFAULT, "
                 "ALTER COLUMN is_active TYPE INTEGER USING CAST(is_active AS INTEGER), "
                 "ALTER COLUMN is_active SET DEFAULT 1"
@@ -281,14 +281,14 @@ def _ensure_order_columns(sync_conn) -> None:
     }
     for column_name, ddl_type in type_map.items():
         if column_name not in existing:
-            sync_conn.execute(text(f"ALTER TABLE orders ADD ({column_name} {ddl_type})" if dialect == "oracle" else f"ALTER TABLE orders ADD COLUMN {column_name} {ddl_type}"))
+            sync_conn.execute(DDL(f"ALTER TABLE orders ADD ({column_name} {ddl_type})" if dialect == "oracle" else f"ALTER TABLE orders ADD COLUMN {column_name} {ddl_type}"))
 
     unique_constraints = {constraint["name"] for constraint in inspector.get_unique_constraints("orders")}
     if "uq_orders_source_ref" not in unique_constraints:
-        if dialect == "oracle":
-            sync_conn.execute(text("ALTER TABLE orders ADD CONSTRAINT uq_orders_source_ref UNIQUE (source_system, source_order_id)"))
-        else:
-            sync_conn.execute(text("ALTER TABLE orders ADD CONSTRAINT uq_orders_source_ref UNIQUE (source_system, source_order_id)"))
+        sync_conn.execute(DDL(
+            "ALTER TABLE orders ADD CONSTRAINT uq_orders_source_ref "
+            "UNIQUE (source_system, source_order_id)"
+        ))
 
     tables = set(inspector.get_table_names())
     if "order_sync_audit" not in tables:
@@ -305,7 +305,7 @@ def _ensure_product_columns(sync_conn) -> None:
         dialect = sync_conn.dialect.name
         col_type = "VARCHAR2(500 CHAR)" if dialect == "oracle" else "VARCHAR(500)"
         sync_conn.execute(
-            text(f"ALTER TABLE products ADD (image_url {col_type})" if dialect == "oracle"
+            DDL(f"ALTER TABLE products ADD (image_url {col_type})" if dialect == "oracle"
                  else f"ALTER TABLE products ADD COLUMN image_url {col_type}")
         )
 
@@ -336,7 +336,7 @@ def _ensure_catalog_schema(sync_conn) -> None:
         for column_name, ddl_type in shop_columns.items():
             if column_name not in existing_shop_columns:
                 sync_conn.execute(
-                    text(
+                    DDL(
                         f"ALTER TABLE shops ADD ({column_name} {ddl_type})"
                         if dialect == "oracle"
                         else f"ALTER TABLE shops ADD COLUMN {column_name} {ddl_type}"
@@ -350,7 +350,7 @@ def _ensure_catalog_schema(sync_conn) -> None:
     if "shop_id" not in existing:
         column_ddl = "NUMBER(10)" if dialect == "oracle" else "INTEGER"
         sync_conn.execute(
-            text(
+            DDL(
                 f"ALTER TABLE products ADD (shop_id {column_ddl})"
                 if dialect == "oracle"
                 else f"ALTER TABLE products ADD COLUMN shop_id {column_ddl}"
