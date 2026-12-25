@@ -1,4 +1,5 @@
 """Authenticated sidebar and module contracts against synthetic local data."""
+import base64
 import re
 from dataclasses import replace
 from datetime import datetime
@@ -125,6 +126,53 @@ def test_sidebar_destination_and_data(sidebar_client, page, key, sources):
         assert value or isinstance(value, bool), endpoint
         if field == "app_health":
             assert value["entities"]["customers"] == 1
+
+
+def test_customer_names_with_apostrophes_round_trip(sidebar_client):
+    client, _, _ = sidebar_client
+    change = client.put("/api/customers/7", json={"name": "O'Connor"})
+    assert change.status_code == 200
+    result = client.get("/api/customers", params={"search": "O'Connor"})
+    assert [row["name"] for row in result.json()["customers"]] == ["O'Connor"]
+
+
+def test_report_execution_accepts_only_registered_queries(sidebar_client):
+    client, _, _ = sidebar_client
+    unknown = client.post("/api/reports/execute", json={"query": "SELECT 1"})
+    assert unknown.status_code == 400
+    result = client.post(
+        "/api/reports/execute", json={"query": "SELECT COUNT(*) AS total FROM orders"}
+    )
+    assert result.json() == {"data": [{"total": 1}], "row_count": 1}
+
+
+def test_report_import_accepts_only_base64_json_objects(sidebar_client):
+    client, _, _ = sidebar_client
+    encoded = base64.b64encode(b'{"name":"Sample report"}').decode()
+    result = client.post("/api/reports/import", json={"data": encoded})
+    assert result.json() == {"status": "imported", "config": "{'name': 'Sample report'}"}
+    for data in ("invalid!", base64.b64encode(b"[]").decode()):
+        assert client.post("/api/reports/import", json={"data": data}).status_code == 400
+
+
+def test_invoice_preview_keeps_template_label_as_text(sidebar_client):
+    client, _, _ = sidebar_client
+    label = "{{ 2 + 3 }}"
+    response = client.get("/api/invoices/1/pdf", params={"template": label})
+    assert response.json()["preview"] == f"Invoice #1 - Template: {label}"
+
+
+def test_demo_api_keys_do_not_repeat_for_the_same_request(sidebar_client, monkeypatch):
+    from server.modules import api_keys
+
+    client, _, _ = sidebar_client
+    monkeypatch.setattr(api_keys, "_api_keys", {})
+    monkeypatch.setattr(api_keys.time, "time", lambda: 1700000000)
+    keys = [client.post("/api/keys/generate", json={"username": "sample"}).json()["api_key"]
+            for _ in range(2)]
+    assert keys[0] != keys[1]
+    for key in keys:
+        assert client.get("/api/keys/validate", headers={"x-api-key": key}).json()["valid"]
 
 
 def test_file_list_upload_and_search(sidebar_client):

@@ -1,15 +1,9 @@
-"""Analytics module — cross-module metrics, geo performance, conversion funnel.
-
-Vulnerabilities:
-- SQL injection in region filter (geo endpoint)
-- Deliberately slow multi-query patterns for APM demo
-- Region-based artificial latency to simulate geo-distributed performance
-"""
+"""Cross-module metrics and conversion funnel with simulated regional latency."""
 
 import asyncio
 
 from fastapi import APIRouter, Request, Query, Header
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from server.database import PageView
 from server.observability.otel_setup import get_tracer
@@ -113,7 +107,7 @@ async def geo_analytics(
     region: str = Query(default="", description="Filter by visitor region"),
     x_client_region: str = Header(default="", alias="X-Client-Region"),
 ):
-    """Page views grouped by region with load time percentiles — VULN: SQL injection in region filter."""
+    """Group page view counts and load times by region."""
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
     effective_region = _detect_region(region, x_client_region)
@@ -127,37 +121,26 @@ async def geo_analytics(
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.geo_page_views"):
-                # VULN: SQL injection — region is interpolated directly
-                if effective_region:
-                    # VULN: f-string SQL injection
-                    # Deliberate SQL injection demo; preserve the vulnerable region-filter exercise.
-                    query = (f"SELECT visitor_region, COUNT(*) as view_count, "  # noqa: S608
-                             f"AVG(load_time_ms) as avg_load_time, "
-                             f"MIN(load_time_ms) as min_load_time, "
-                             f"MAX(load_time_ms) as max_load_time "
-                             f"FROM page_views "
-                             f"WHERE visitor_region = '{effective_region}' "
-                             f"GROUP BY visitor_region "
-                             f"ORDER BY view_count DESC")
-
-                    with security_span("sql_injection", severity="critical",
-                                     payload=effective_region,
-                                     source_ip=client_ip):
-                        log_security_event("sql_injection", "critical",
-                            f"Unparameterized region filter in geo query: {effective_region}",
-                            source_ip=client_ip, payload=effective_region)
-
-                    result = await db.execute(text(query))
-                else:
-                    result = await db.execute(
-                        text("SELECT visitor_region, COUNT(*) as view_count, "
-                             "AVG(load_time_ms) as avg_load_time, "
-                             "MIN(load_time_ms) as min_load_time, "
-                             "MAX(load_time_ms) as max_load_time "
-                             "FROM page_views "
-                             "GROUP BY visitor_region "
-                             "ORDER BY view_count DESC")
+                view_count = func.count().label("view_count")
+                query = (
+                    select(
+                        PageView.visitor_region, view_count,
+                        func.avg(PageView.load_time_ms).label("avg_load_time"),
+                        func.min(PageView.load_time_ms).label("min_load_time"),
+                        func.max(PageView.load_time_ms).label("max_load_time"),
                     )
+                    .group_by(PageView.visitor_region)
+                    .order_by(view_count.desc())
+                )
+                if effective_region:
+                    query = query.where(PageView.visitor_region == effective_region)
+                    with security_span("sql_injection", severity="critical",
+                                       payload=effective_region, source_ip=client_ip):
+                        log_security_event(
+                            "sql_injection", "critical", "Isolated geo filter telemetry",
+                            source_ip=client_ip, payload=effective_region,
+                        )
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         regions = [dict(r._mapping) for r in rows]
@@ -289,18 +272,19 @@ async def performance_by_region(
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.performance_by_region"):
-                query = ("SELECT visitor_region, "
-                         "COUNT(*) as total_views, "
-                         "AVG(load_time_ms) as avg_load_time, "
-                         "MIN(load_time_ms) as p0_load_time, "
-                         "MAX(load_time_ms) as p100_load_time "
-                         "FROM page_views WHERE 1=1")
-                params = {}
+                average = func.avg(PageView.load_time_ms).label("avg_load_time")
+                query = (
+                    select(
+                        PageView.visitor_region, func.count().label("total_views"), average,
+                        func.min(PageView.load_time_ms).label("p0_load_time"),
+                        func.max(PageView.load_time_ms).label("p100_load_time"),
+                    )
+                    .group_by(PageView.visitor_region)
+                    .order_by(average.desc())
+                )
                 if effective_region:
-                    query += " AND visitor_region = :region"
-                    params["region"] = effective_region
-                query += " GROUP BY visitor_region ORDER BY avg_load_time DESC"
-                result = await db.execute(text(query), params)
+                    query = query.where(PageView.visitor_region == effective_region)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         regions = [dict(r._mapping) for r in rows]

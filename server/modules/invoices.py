@@ -4,17 +4,16 @@ Vulnerabilities:
 - Sensitive data exposure (full invoice details without auth)
 - Predictable invoice numbers
 - No CSRF protection on payment actions
-- PDF generation with SSTI potential
 """
 
 from fastapi import APIRouter, Request, Query
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import log_security_event, push_log
 from server.observability import business_metrics
-from server.database import get_db
+from server.database import Customer, Invoice, Order, get_db
 
 router = APIRouter(prefix="/api/invoices", tags=["Invoices"])
 tracer_fn = get_tracer
@@ -33,16 +32,18 @@ async def list_invoices(
     with tracer.start_as_current_span("invoices.list"):
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.invoices_list"):
-                query = "SELECT i.*, o.customer_id, c.name as customer_name FROM invoices i " \
-                        "LEFT JOIN orders o ON i.order_id = o.id " \
-                        "LEFT JOIN customers c ON o.customer_id = c.id WHERE 1=1"
-                params = {}
+                invoices = Invoice.__table__
+                query = (
+                    select(invoices, Order.customer_id, Customer.name.label("customer_name"))
+                    .outerjoin(Order, invoices.c.order_id == Order.id)
+                    .outerjoin(Customer, Order.customer_id == Customer.id)
+                    .order_by(invoices.c.created_at.desc())
+                    .offset(offset)
+                    .limit(limit)
+                )
                 if status:
-                    query += " AND i.status = :status"
-                    params["status"] = status
-                query += " ORDER BY i.created_at DESC"
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                result = await db.execute(text(query), params)
+                    query = query.where(invoices.c.status == status)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         invoices = [dict(r._mapping) for r in rows]
@@ -110,13 +111,12 @@ async def pay_invoice(invoice_id: int, request: Request):
 
 @router.get("/{invoice_id}/pdf")
 async def generate_invoice_pdf(invoice_id: int, request: Request):
-    """Generate PDF — VULN: SSTI in template parameter."""
+    """Return a literal invoice preview with the requested template label."""
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
     template = request.query_params.get("template", "default")
 
     with tracer.start_as_current_span("invoices.generate_pdf") as span:
-        # VULN: Template parameter could allow SSTI
         if "{{" in template or "{%" in template:
             with security_span("ssti", severity="critical",
                              payload=template, source_ip=client_ip):
@@ -124,12 +124,8 @@ async def generate_invoice_pdf(invoice_id: int, request: Request):
                     "SSTI attempt in invoice PDF template",
                     source_ip=client_ip, payload=template)
 
-        from jinja2 import Environment
-        # Deliberate SSTI demo; preserve the unsafe template execution exercise.
-        env = Environment()  # noqa: S701  # nosec B701
-        try:
-            rendered = env.from_string(f"Invoice #{invoice_id} - Template: {template}").render()
-        except Exception as e:
-            rendered = f"Error: {e}"  # VULN: error details leaked
-
-        return {"invoice_id": invoice_id, "template": template, "preview": rendered}
+        return {
+            "invoice_id": invoice_id,
+            "template": template,
+            "preview": f"Invoice #{invoice_id} - Template: {template}",
+        }

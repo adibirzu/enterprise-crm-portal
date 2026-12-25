@@ -414,7 +414,7 @@ async def _verify_id_token(
     kid = unverified_header.get("kid")
     alg = unverified_header.get("alg", "RS256")
     if alg not in ("RS256", "RS384", "RS512"):
-        logger.warning("ID token uses unsupported alg: %s", alg)
+        logger.warning("Unsupported OIDC signing algorithm")
         return None
 
     # Try cached JWKS first, then refresh on miss
@@ -450,11 +450,11 @@ async def _verify_id_token(
     except jwt.ExpiredSignatureError:
         logger.warning("ID token expired")
         return None
-    except (jwt.InvalidAudienceError, jwt.InvalidIssuerError) as e:
-        logger.warning("ID token claims invalid: %s", type(e).__name__)
+    except (jwt.InvalidAudienceError, jwt.InvalidIssuerError):
+        logger.warning("OIDC audience or issuer validation failed")
         return None
-    except (jwt.PyJWTError, ValueError, TypeError) as e:
-        logger.warning("ID token signature invalid: %s", type(e).__name__)
+    except (jwt.PyJWTError, ValueError, TypeError):
+        logger.warning("OIDC signature or claim validation failed")
         return None
 
     # Nonce check is not done by jwt.decode — verify manually.

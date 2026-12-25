@@ -9,13 +9,13 @@ Vulnerabilities:
 
 from fastapi import APIRouter, Request, Query
 from fastapi.responses import RedirectResponse
-from sqlalchemy import text
+from sqlalchemy import or_, select, text
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import log_security_event, push_log
 from server.observability import business_metrics
-from server.database import SupportTicket, get_db
+from server.database import Customer, SupportTicket, get_db
 
 router = APIRouter(prefix="/api/tickets", tags=["Support Tickets"])
 tracer_fn = get_tracer
@@ -30,7 +30,7 @@ async def list_tickets(
     limit: int = Query(default=100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(default=0, ge=0, description="Rows to skip"),
 ):
-    """List tickets — VULN: reflected XSS in search, SQLi in filters."""
+    """List tickets with bound search and filters."""
     tracer = tracer_fn()
     client_ip = request.client.host if request.client else "unknown"
 
@@ -45,20 +45,21 @@ async def list_tickets(
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.tickets_list"):
-                query = ("SELECT t.*, c.name as customer_name FROM support_tickets t "
-                         "LEFT JOIN customers c ON t.customer_id = c.id WHERE 1=1")
-                params = {}
+                query = (
+                    select(SupportTicket.__table__, Customer.name.label("customer_name"))
+                    .outerjoin(Customer, SupportTicket.customer_id == Customer.id)
+                    .order_by(SupportTicket.created_at.desc()).offset(offset).limit(limit)
+                )
                 if search:
-                    query += f" AND (t.subject LIKE '%{search}%' OR t.description LIKE '%{search}%')"  # VULN: SQLi
+                    pattern = f"%{search}%"
+                    query = query.where(
+                        or_(SupportTicket.subject.like(pattern), SupportTicket.description.like(pattern))
+                    )
                 if priority:
-                    query += " AND t.priority = :priority"
-                    params["priority"] = priority
+                    query = query.where(SupportTicket.priority == priority)
                 if status:
-                    query += " AND t.status = :status"
-                    params["status"] = status
-                query += " ORDER BY t.created_at DESC"
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                result = await db.execute(text(query), params)
+                    query = query.where(SupportTicket.status == status)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         tickets = [dict(r._mapping) for r in rows]

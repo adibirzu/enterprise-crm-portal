@@ -9,13 +9,13 @@ Vulnerabilities:
 import asyncio
 
 from fastapi import APIRouter, Request, Query
-from sqlalchemy import text
+from sqlalchemy import func, or_, select, text, update
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import push_log
 from server.observability import business_metrics
-from server.database import Shipment, get_db
+from server.database import Customer, Order, Shipment, get_db
 
 router = APIRouter(prefix="/api/shipping", tags=["Shipping"])
 tracer_fn = get_tracer
@@ -56,22 +56,21 @@ async def list_shipments(
     with tracer.start_as_current_span("shipping.list") as span:
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.shipments_list"):
-                query = ("SELECT s.*, o.total as order_total, o.customer_id, "
-                         "c.name as customer_name "
-                         "FROM shipments s "
-                         "LEFT JOIN orders o ON s.order_id = o.id "
-                         "LEFT JOIN customers c ON o.customer_id = c.id "
-                         "WHERE 1=1")
-                params = {}
+                query = (
+                    select(
+                        Shipment.__table__, Order.total.label("order_total"),
+                        Order.customer_id, Customer.name.label("customer_name"),
+                    )
+                    .select_from(Shipment.__table__)
+                    .outerjoin(Order, Shipment.order_id == Order.id)
+                    .outerjoin(Customer, Order.customer_id == Customer.id)
+                    .order_by(Shipment.created_at.desc()).offset(offset).limit(limit)
+                )
                 if status:
-                    query += " AND s.status = :status"
-                    params["status"] = status
+                    query = query.where(Shipment.status == status)
                 if carrier:
-                    query += " AND s.carrier = :carrier"
-                    params["carrier"] = carrier
-                query += " ORDER BY s.created_at DESC"
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                result = await db.execute(text(query), params)
+                    query = query.where(Shipment.carrier == carrier)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         shipments = [dict(r._mapping) for r in rows]
@@ -94,18 +93,21 @@ async def shipments_by_region(
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.shipments_by_region"):
-                query = ("SELECT origin_region, destination_region, "
-                         "COUNT(*) as shipment_count, "
-                         "SUM(shipping_cost) as total_cost, "
-                         "AVG(weight_kg) as avg_weight "
-                         "FROM shipments WHERE 1=1")
-                params = {}
+                shipment_count = func.count().label("shipment_count")
+                query = (
+                    select(
+                        Shipment.origin_region, Shipment.destination_region, shipment_count,
+                        func.sum(Shipment.shipping_cost).label("total_cost"),
+                        func.avg(Shipment.weight_kg).label("avg_weight"),
+                    )
+                    .group_by(Shipment.origin_region, Shipment.destination_region)
+                    .order_by(shipment_count.desc())
+                )
                 if region:
-                    query += " AND (origin_region = :region OR destination_region = :region)"
-                    params["region"] = region
-                query += " GROUP BY origin_region, destination_region"
-                query += " ORDER BY shipment_count DESC"
-                result = await db.execute(text(query), params)
+                    query = query.where(
+                        or_(Shipment.origin_region == region, Shipment.destination_region == region)
+                    )
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         regions = [dict(r._mapping) for r in rows]
@@ -235,14 +237,12 @@ async def update_shipment_status(shipment_id: int, request: Request):
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.shipment_status_update"):
-                update_sql = "UPDATE shipments SET status = :status"
-                params = {"status": new_status, "sid": shipment_id}
-
+                values = {"status": new_status}
                 if new_status == "delivered":
-                    update_sql += ", actual_delivery = CURRENT_TIMESTAMP"
-
-                update_sql += " WHERE id = :sid"
-                await db.execute(text(update_sql), params)
+                    values["actual_delivery"] = func.current_timestamp()
+                await db.execute(
+                    update(Shipment.__table__).where(Shipment.id == shipment_id).values(values)
+                )
 
         if new_status == "delivered":
             business_metrics.record_shipment_delivered()

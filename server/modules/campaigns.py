@@ -13,13 +13,13 @@ import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Query
-from sqlalchemy import text
+from sqlalchemy import func, select, text, update
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
 from server.observability.logging_sdk import log_security_event, push_log
 from server.observability import business_metrics
-from server.database import Campaign, Lead, get_db
+from server.database import Campaign, Customer, Lead, get_db
 
 router = APIRouter(prefix="/api/campaigns", tags=["Campaigns"])
 tracer_fn = get_tracer
@@ -39,17 +39,15 @@ async def list_campaigns(
     with tracer.start_as_current_span("campaigns.list") as span:
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.campaigns_list"):
-                query = "SELECT * FROM campaigns WHERE 1=1"
-                params = {}
+                query = (
+                    select(Campaign.__table__).order_by(Campaign.created_at.desc())
+                    .offset(offset).limit(limit)
+                )
                 if status:
-                    query += " AND status = :status"
-                    params["status"] = status
+                    query = query.where(Campaign.status == status)
                 if campaign_type:
-                    query += " AND campaign_type = :ctype"
-                    params["ctype"] = campaign_type
-                query += " ORDER BY created_at DESC"
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                result = await db.execute(text(query), params)
+                    query = query.where(Campaign.campaign_type == campaign_type)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
             campaigns = []
@@ -203,19 +201,16 @@ async def _list_leads(campaign_id: int | None, status: str, limit: int, offset: 
 
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.campaign_leads"):
-                query = ("SELECT l.*, c.name as customer_name FROM leads l "
-                         "LEFT JOIN customers c ON l.customer_id = c.id "
-                         "WHERE 1=1")
-                params = {}
+                query = (
+                    select(Lead.__table__, Customer.name.label("customer_name"))
+                    .outerjoin(Customer, Lead.customer_id == Customer.id)
+                    .order_by(Lead.created_at.desc()).offset(offset).limit(limit)
+                )
                 if campaign_id is not None:
-                    query += " AND l.campaign_id = :cid"
-                    params["cid"] = campaign_id
+                    query = query.where(Lead.campaign_id == campaign_id)
                 if status:
-                    query += " AND l.status = :status"
-                    params["status"] = status
-                query += " ORDER BY l.created_at DESC"
-                query += f" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
-                result = await db.execute(text(query), params)
+                    query = query.where(Lead.status == status)
+                result = await db.execute(query)
                 rows = result.fetchall()
 
         leads = [dict(r._mapping) for r in rows]
@@ -292,24 +287,14 @@ async def update_lead_status(campaign_id: int, lead_id: int, request: Request):
         async with get_db() as db:
             with tracer.start_as_current_span("db.query.lead_status_update"):
                 # VULN: doesn't verify campaign_id matches lead's actual campaign
-                update_fields = "status = :status"
-                params = {"status": new_status, "lid": lead_id}
-
+                values = {"status": new_status}
                 if new_status == "converted":
-                    update_fields += ", converted_at = CURRENT_TIMESTAMP"
-
-                if "score" in body:
-                    update_fields += ", score = :score"
-                    params["score"] = body["score"]
-
-                if "notes" in body:
-                    update_fields += ", notes = :notes"
-                    params["notes"] = body["notes"]
-
+                    values["converted_at"] = func.current_timestamp()
+                for field in ("score", "notes"):
+                    if field in body:
+                        values[field] = body[field]
                 await db.execute(
-                    # Column fragments are fixed literals; all request values use bound parameters.
-                    text(f"UPDATE leads SET {update_fields} WHERE id = :lid"),  # noqa: S608
-                    params
+                    update(Lead.__table__).where(Lead.id == lead_id).values(values)
                 )
 
         if new_status in ("qualified", "converted"):
