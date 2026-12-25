@@ -9,7 +9,7 @@ Vulnerabilities:
 
 from fastapi import APIRouter, Request, Query
 from fastapi.responses import RedirectResponse
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select
 
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
